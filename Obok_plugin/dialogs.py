@@ -12,21 +12,25 @@ import os
 import time
 
 try:
-    from PyQt5.Qt import (Qt, QVBoxLayout, QLabel, QApplication, QGroupBox, 
-                          QDialogButtonBox, QHBoxLayout, QTextBrowser, QProgressDialog, 
-                          QTimer, QSize, QDialog, QIcon, QTableWidget, QTableWidgetItem)
+    from PyQt5.Qt import (Qt, QVBoxLayout, QLabel, QApplication,
+                          QDialogButtonBox, QTextBrowser, QProgressDialog,
+                          QTimer, QSize, QDialog, QIcon, QTableWidget, QTableWidgetItem,
+                          QContextMenuEvent, QMenu, QToolButton, pyqtSignal)
 except ImportError:
-    from PyQt4.Qt import (Qt, QVBoxLayout, QLabel, QApplication, QGroupBox, 
-                          QDialogButtonBox, QHBoxLayout, QTextBrowser, QProgressDialog, 
-                          QTimer, QSize, QDialog, QIcon, QTableWidget, QTableWidgetItem)
+    from PyQt4.Qt import (Qt, QVBoxLayout, QLabel, QApplication,
+                          QDialogButtonBox, QTextBrowser, QProgressDialog,
+                          QTimer, QSize, QDialog, QIcon, QTableWidget, QTableWidgetItem,
+                          QContextMenuEvent, QMenu, QToolButton, pyqtSignal)
 
 try:
-    from PyQt5.QtWidgets import (QListWidget, QAbstractItemView)
+    from PyQt5.QtWidgets import QAbstractItemView
 except ImportError:
-        from PyQt4.QtGui import (QListWidget, QAbstractItemView)
+    from PyQt4.QtGui import QAbstractItemView
 
 from calibre.gui2 import gprefs, warning_dialog, error_dialog
 from calibre.gui2.dialogs.message_box import MessageBox
+from calibre_plugins.obok_dedrm.library_matches import saved_matches, save_match
+from calibre_plugins.obok_dedrm.match_dialog import MatchLibraryDialog
 
 #from calibre.ptempfile import remove_dir
 
@@ -47,17 +51,18 @@ class SelectionDialog(SizePersistedDialog):
     '''
     Dialog to select the kobo books to decrypt
     '''
-    def __init__(self, gui, interface_action, books):
+    def __init__(self, gui, interface_action, books, library_status):
         '''
         :param gui: Parent gui
         :param interface_action: InterfaceActionObject (InterfacePluginAction class from action.py)
         :param books: list of Kobo book
+        :param library_status: maps Kobo volume IDs to True, False, or None (unknown)
         '''
         
-        self.books = books
         self.gui = gui
         self.interface_action = interface_action
-        self.books = books
+        self.library_status = library_status
+        self.saved_matches = saved_matches(interface_action.db, books)
 
         SizePersistedDialog.__init__(self, gui, PLUGIN_NAME + 'plugin:selections dialog')
         self.setWindowTitle(_(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
@@ -76,42 +81,114 @@ class SelectionDialog(SizePersistedDialog):
         title_layout.setAlignment(Qt.AlignTop)
 
         layout.addSpacing(5)
-        main_layout = QHBoxLayout()
-        layout.addLayout(main_layout)
-#        self.listy = QListWidget()
-#        self.listy.setSelectionMode(QAbstractItemView.ExtendedSelection)
-#        main_layout.addWidget(self.listy)
-#        self.listy.addItems(books)
-        self.books_table = BookListTableWidget(self)
-        main_layout.addWidget(self.books_table)
+        self.unmatched_label = QLabel(self)
+        self.unmatched_table = BookListTableWidget(self)
+        layout.addWidget(self.unmatched_label)
+        layout.addWidget(self.unmatched_table, 1)
+
+        self.matched_toggle = QToolButton(self)
+        self.matched_toggle.setCheckable(True)
+        self.matched_toggle.setAutoRaise(True)
+        self.matched_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.matched_table = BookListTableWidget(self)
+        layout.addWidget(self.matched_toggle, 0, Qt.AlignLeft)
+        layout.addWidget(self.matched_table, 1)
+        self.matched_toggle.toggled.connect(self._show_matched)
+        self._show_matched(False)
+
+        self.unmatched_table.match_requested.connect(lambda row: self._match_to_library(self.unmatched_table, row))
+        self.matched_table.match_requested.connect(lambda row: self._match_to_library(self.matched_table, row))
 
         layout.addSpacing(10)
+        selection_box = QDialogButtonBox()
+        self.select_all_button = selection_box.addButton(_("Select all shown"), QDialogButtonBox.ResetRole)
+        self.select_all_button.setToolTip(_("Select all books in the expanded sections."))
+        self.select_all_button.clicked.connect(self._select_all_clicked)
+        self.select_missing_button = selection_box.addButton(_("Select missing"), QDialogButtonBox.ResetRole)
+        self.select_missing_button.setToolTip(_("Select books marked as missing from the current calibre library."))
+        self.select_missing_button.clicked.connect(self._select_missing_clicked)
+        self.select_drm_button = selection_box.addButton(_("All with DRM"), QDialogButtonBox.ResetRole)
+        self.select_drm_button.setToolTip(_("Select books with DRM in the expanded sections."))
+        self.select_drm_button.clicked.connect(lambda: self._select_drm(True))
+        self.select_free_button = selection_box.addButton(_("All DRM free"), QDialogButtonBox.ResetRole)
+        self.select_free_button.setToolTip(_("Select DRM-free books in the expanded sections."))
+        self.select_free_button.clicked.connect(lambda: self._select_drm(False))
+        layout.addWidget(selection_box)
+
         button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        button_box.button(QDialogButtonBox.Ok).setText(_("Import selected"))
+        button_box.button(QDialogButtonBox.Cancel).setText(_("Close"))
         button_box.accepted.connect(self._ok_clicked)
         button_box.rejected.connect(self.reject)
-        self.select_all_button = button_box.addButton(_("Select All"), QDialogButtonBox.ResetRole)
-        self.select_all_button.setToolTip(_("Select all books to add them to the calibre library."))
-        self.select_all_button.clicked.connect(self._select_all_clicked)
-        self.select_drm_button = button_box.addButton(_("All with DRM"), QDialogButtonBox.ResetRole)
-        self.select_drm_button.setToolTip(_("Select all books with DRM."))
-        self.select_drm_button.clicked.connect(self._select_drm_clicked)
-        self.select_free_button = button_box.addButton(_("All DRM free"), QDialogButtonBox.ResetRole)
-        self.select_free_button.setToolTip(_("Select all books without DRM."))
-        self.select_free_button.clicked.connect(self._select_free_clicked)
         layout.addWidget(button_box)
 
-        # Cause our dialog size to be restored from prefs or created on first usage
+        unmatched, matched = [], []
+        for book in books:
+            if self._is_matched(book):
+                matched.append(book)
+            else:
+                unmatched.append(book)
+        self.unmatched_table.populate_table(unmatched, library_status, self.saved_matches)
+        self.matched_table.populate_table(matched, library_status, self.saved_matches)
+        self._update_section_counts()
+        if unmatched:
+            self.unmatched_table.selectRow(0)
         self.resize_dialog()
-        self.books_table.populate_table(self.books)
+
+    def _is_matched(self, book):
+        return book.volumeid in self.saved_matches or self.library_status[book.volumeid] is True
+
+    def _update_section_counts(self):
+        self.unmatched_label.setText(_('Unmatched books ({0})').format(self.unmatched_table.rowCount()))
+        self.matched_toggle.setText(_('Matched books ({0})').format(self.matched_table.rowCount()))
+
+    def _show_matched(self, expanded):
+        if not expanded:
+            self.matched_table.clearSelection()
+        self.matched_table.setVisible(expanded)
+        self.matched_toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+
+    def _visible_tables(self):
+        if self.matched_toggle.isChecked():
+            return (self.unmatched_table, self.matched_table)
+        return (self.unmatched_table,)
+
+    def _match_to_library(self, table, row):
+        book = table.book_at_row(row)
+        db = self.interface_action.db
+        chooser = MatchLibraryDialog(self, db, book, self.saved_matches.get(book.volumeid))
+        if not chooser.exec_():
+            return
+        book_id = chooser.book_id
+        try:
+            save_match(db, book.volumeid, book_id)
+        except Exception as err:
+            error_dialog(self, _("Match to library"), _("Could not save the library match."),
+                         det_msg=str(err), show=True)
+            return
+        if book_id is None:
+            self.saved_matches.pop(book.volumeid, None)
+        else:
+            self.saved_matches[book.volumeid] = book_id
+        destination = self.matched_table if self._is_matched(book) else self.unmatched_table
+        status = self.library_status[book.volumeid]
+        if destination is table:
+            table.set_library_status(row, status, book_id)
+        else:
+            table.move_book(row, destination, status, book_id)
+            self._update_section_counts()
 
     def _select_all_clicked(self):
-        self.books_table.select_all()
+        for table in self._visible_tables():
+            table.selectAll()
 
-    def _select_drm_clicked(self):
-        self.books_table.select_drm(True)
+    def _select_missing_clicked(self):
+        self.matched_table.clearSelection()
+        self.unmatched_table.select_missing()
 
-    def _select_free_clicked(self):
-        self.books_table.select_drm(False)
+    def _select_drm(self, has_drm):
+        for table in self._visible_tables():
+            table.select_drm(has_drm)
 
     def _help_link_activated(self, url):
         '''
@@ -123,7 +200,7 @@ class SelectionDialog(SizePersistedDialog):
         '''
         Build an index of the selected titles
         '''
-        if len(self.books_table.selectedItems()):
+        if any(table.selectionModel().hasSelection() for table in self._visible_tables()):
             self.accept()
         else:
             msg = 'You must make a selection!'
@@ -133,46 +210,59 @@ class SelectionDialog(SizePersistedDialog):
         '''
         Method to return the selected books
         '''
-        return self.books_table.get_books()
+        return [book for table in self._visible_tables() for book in table.get_books()]
 
 
 class BookListTableWidget(QTableWidget):
 
+    DRM, TITLE, IN_LIBRARY, DOWNLOADED, AUTHOR, SERIES = range(6)
+    match_requested = pyqtSignal(int)
+
     def __init__(self, parent):
         QTableWidget.__init__(self, parent)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.match_menu = QMenu(self)
+        self.match_action = self.match_menu.addAction(_('Match to library'))
 
-    def populate_table(self, books):
+    def contextMenuEvent(self, event):
+        if event.reason() == QContextMenuEvent.Reason.Keyboard:
+            item = self.currentItem()
+            if item is None:
+                return
+            pos = self.viewport().mapToGlobal(self.visualItemRect(item).center())
+        else:
+            item = self.itemAt(event.pos())
+            pos = event.globalPos()
+        if item is not None and self.match_menu.exec_(pos) == self.match_action:
+            self.match_requested.emit(item.row())
+
+    def populate_table(self, books, library_status, saved_matches):
+        self.setSortingEnabled(False)
         self.clear()
         self.setAlternatingRowColors(True)
         self.setRowCount(len(books))
-        header_labels = ['DRM', _('Title'), _('Downloaded'), _('Author'), _('Series'), 'book_id']
+        header_labels = ['DRM', _('Title'), _('In calibre'), _('Downloaded'), _('Author'), _('Series')]
         self.setColumnCount(len(header_labels))
         self.setHorizontalHeaderLabels(header_labels)
-        self.horizontalHeaderItem(2).setToolTip(_('Date the book file was downloaded to this computer or device.'))
+        self.horizontalHeaderItem(self.IN_LIBRARY).setToolTip(_('Shows saved matches and automatic matches by title and author.'))
+        self.horizontalHeaderItem(self.DOWNLOADED).setToolTip(_('Date the book file was downloaded to this computer or device.'))
         self.verticalHeader().setDefaultSectionSize(24)
         self.horizontalHeader().setStretchLastSection(True)
 
-        self.books = {}
         for row, book in enumerate(books):
-            self.populate_table_row(row, book)
-            self.books[row] = book
+            self.populate_table_row(row, book, library_status[book.volumeid], saved_matches.get(book.volumeid))
 
-        self.setSortingEnabled(False)
         self.resizeColumnsToContents()
-        self.setMinimumColumnWidth(1, 100)
-        self.setMinimumColumnWidth(3, 100)
+        self.setMinimumColumnWidth(self.TITLE, 100)
+        self.setMinimumColumnWidth(self.AUTHOR, 100)
         self.setMinimumSize(300, 0)
-        if len(books) > 0:
-            self.selectRow(0)
-        self.hideColumn(5)
         self.setSortingEnabled(True)
 
     def setMinimumColumnWidth(self, col, minimum):
         if self.columnWidth(col) < minimum:
             self.setColumnWidth(col, minimum)
 
-    def populate_table_row(self, row, book):
+    def populate_table_row(self, row, book, in_library, matched_id):
         if book.has_drm:
             icon = get_icon('drm-locked.png')
             val = 1
@@ -182,12 +272,37 @@ class BookListTableWidget(QTableWidget):
 
         status_cell = IconWidgetItem(None, icon, val)
         status_cell.setData(Qt.UserRole, val)
-        self.setItem(row, 0, status_cell)
-        self.setItem(row, 1, ReadOnlyTableWidgetItem(book.title))
-        self.setItem(row, 2, DateTableWidgetItem(self.get_download_time(book)))
-        self.setItem(row, 3, AuthorTableWidgetItem(book.author, book.author))
-        self.setItem(row, 4, SeriesTableWidgetItem(book.series, book.series_index))
-        self.setItem(row, 5, NumericTableWidgetItem(row))
+        self.setItem(row, self.DRM, status_cell)
+        title_cell = ReadOnlyTableWidgetItem(book.title)
+        title_cell.setData(Qt.UserRole, book)
+        self.setItem(row, self.TITLE, title_cell)
+        self.set_library_status(row, in_library, matched_id)
+        self.setItem(row, self.DOWNLOADED, DateTableWidgetItem(self.get_download_time(book)))
+        self.setItem(row, self.AUTHOR, AuthorTableWidgetItem(book.author, book.author or ''))
+        self.setItem(row, self.SERIES, SeriesTableWidgetItem(book.series, book.series_index))
+
+    def move_book(self, row, destination, in_library, matched_id):
+        # Fill the entire destination row before its sort column can move it.
+        sorting = destination.isSortingEnabled()
+        destination.setSortingEnabled(False)
+        new_row = destination.rowCount()
+        destination.insertRow(new_row)
+        destination.populate_table_row(new_row, self.book_at_row(row), in_library, matched_id)
+        self.removeRow(row)
+        destination.setSortingEnabled(sorting)
+
+    def set_library_status(self, row, in_library, matched_id):
+        if matched_id is not None:
+            library_cell = ReadOnlyTableWidgetItem(_('Matched'))
+            library_cell.setToolTip(_('Saved match to calibre book #{0}.').format(matched_id))
+            library_cell.setData(Qt.UserRole, True)
+        elif in_library is None:
+            library_cell = ReadOnlyTableWidgetItem(_('Unknown'))
+            library_cell.setToolTip(_('The Kobo title or author is missing.'))
+        else:
+            library_cell = ReadOnlyTableWidgetItem(_('Yes') if in_library else _('No'))
+            library_cell.setData(Qt.UserRole, in_library)
+        self.setItem(row, self.IN_LIBRARY, library_cell)
 
     def get_download_time(self, book):
         # The Kobo database does not store a reliable download or purchase date,
@@ -198,37 +313,26 @@ class BookListTableWidget(QTableWidget):
         except (OSError, TypeError):
             return None
 
-    def get_books(self):
-#        debug_print("BookListTableWidget:get_books - self.books:", self.books)
-        books = []
-        if len(self.selectedItems()):
-            for row in range(self.rowCount()):
-#                debug_print("BookListTableWidget:get_books - row:", row)
-                if self.item(row, 0).isSelected():
-                    book_num = convert_qvariant(self.item(row, 5).data(Qt.DisplayRole))
-                    debug_print("BookListTableWidget:get_books - book_num:", book_num)
-                    book = self.books[book_num]
-                    debug_print("BookListTableWidget:get_books - book:", book.title)
-                    books.append(book)
-        return books
+    def book_at_row(self, row):
+        return convert_qvariant(self.item(row, self.TITLE).data(Qt.UserRole))
 
-    def select_all(self):
-        self .selectAll()
+    def get_books(self):
+        return [self.book_at_row(row) for row in range(self.rowCount())
+                if self.item(row, self.DRM).isSelected()]
 
     def select_drm(self, has_drm):
+        self.select_matching(self.DRM, has_drm)
+
+    def select_missing(self):
+        self.select_matching(self.IN_LIBRARY, False)
+
+    def select_matching(self, column, value):
         self.clearSelection()
         current_selection_mode = self.selectionMode()
         self.setSelectionMode(QAbstractItemView.MultiSelection)
         for row in range(self.rowCount()):
-#           debug_print("BookListTableWidget:select_drm - row:", row)
-            if convert_qvariant(self.item(row, 0).data(Qt.UserRole)) == 1:
-#                debug_print("BookListTableWidget:select_drm - has DRM:", row)
-                if has_drm:
-                    self.selectRow(row)
-            else:
-#                debug_print("BookListTableWidget:select_drm - DRM free:", row)
-                if not has_drm:
-                    self.selectRow(row)
+            if convert_qvariant(self.item(row, column).data(Qt.UserRole)) == value:
+                self.selectRow(row)
         self.setSelectionMode(current_selection_mode)
 
 
@@ -470,12 +574,4 @@ class IconWidgetItem(ReadOnlyTableWidgetItem):
     #Qt uses a simple < check for sorting items, override this to use the sortKey
     def __lt__(self, other):
         return self.sort_key < other.sort_key
-
-class NumericTableWidgetItem(QTableWidgetItem):
-
-    def __init__(self, number, is_read_only=False):
-        QTableWidgetItem.__init__(self, '', QTableWidgetItem.ItemType.UserType)
-        self.setData(Qt.DisplayRole, number)
-        if is_read_only:
-            self.setFlags(Qt.ItemIsSelectable|Qt.ItemIsEnabled)
 

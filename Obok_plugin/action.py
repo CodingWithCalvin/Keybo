@@ -8,6 +8,7 @@ __docformat__ = 'restructuredtext en'
 
 import os, traceback, zipfile
 import binascii
+from functools import partial
 
 try:
     from PyQt5.Qt import QToolButton, QUrl
@@ -20,6 +21,8 @@ from calibre.utils.config import config_dir
 from calibre.ptempfile import (PersistentTemporaryDirectory,
                                PersistentTemporaryFile, remove_dir)
 
+from calibre.ebooks.metadata import string_to_authors
+from calibre.ebooks.metadata.book.base import Metadata
 from calibre.ebooks.metadata.meta import get_metadata
 
 from calibre_plugins.obok_dedrm.dialogs import (SelectionDialog, DecryptAddProgressDialog,
@@ -48,6 +51,28 @@ def bhex(smth):
     if not isinstance(smth, (bytes, bytearray)):
       smth = smth.encode('latin-1')
     return binascii.hexlify(smth)
+
+
+def matches_kobo_metadata(book, find_matches):
+    authors = string_to_authors(book.author or '')
+    if not (book.title or '').strip() or not authors:
+        return None
+    if find_matches(Metadata(book.title, authors)):
+        return True
+
+    # Kobo also uses "First Author, Second Author". Keep "Last, First"
+    # and names with a suffix intact when trying the alternate credits.
+    if ',' in book.author:
+        credits = []
+        for author in authors:
+            parts = [part.strip() for part in author.split(',')]
+            if all(len(part.split()) > 1 for part in parts):
+                credits.extend(parts)
+            else:
+                credits.append(author)
+        if credits != authors:
+            return bool(find_matches(Metadata(book.title, credits)))
+    return False
     
 class InterfacePluginAction(InterfaceAction):
     name = PLUGIN_NAME
@@ -137,7 +162,7 @@ class InterfacePluginAction(InterfaceAction):
             return
 
         # Launch the Dialog so the user can select titles.
-        dlg = SelectionDialog(self.gui, self, books)
+        dlg = SelectionDialog(self.gui, self, books, self.get_library_status(books))
         if dlg.exec_():
             books_to_import = dlg.getBooks()
             self.count = len(books_to_import)
@@ -214,6 +239,16 @@ class InterfacePluginAction(InterfaceAction):
         Connect to Kobo db and get titles.
         '''
         return self.library.books
+
+    def get_library_status(self, books):
+        """Match the Kobo catalogue against the currently open calibre library."""
+        if hasattr(self.db, 'data_for_find_identical_books'):
+            from calibre.db.utils import find_identical_books
+            find_matches = partial(find_identical_books, data=self.db.data_for_find_identical_books())
+        else:
+            find_matches = self.db.find_identical_books
+
+        return {book.volumeid: matches_kobo_metadata(book, find_matches) for book in books}
 
     def get_decrypted_kobo_books(self, book):
         '''

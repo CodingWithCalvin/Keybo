@@ -479,7 +479,7 @@ class KoboLibrary(object):
                     self._books.append(KoboBook(f, fTitle, self.__bookfile(f), 'drm-free', self.__cursor, author=row[1], series=row[2]))
                     self._volumeID.append(f)
         """Sort"""
-        self._books.sort(key=lambda x: x.title)
+        self._books.sort(key=lambda x: x.title or '')
         return self._books
 
     def __bookfile (self, volumeid):

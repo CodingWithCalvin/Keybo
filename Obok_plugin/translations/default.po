@@ -275,11 +275,19 @@ msgid "<a href=\"http://www.foo.com/\">Help</a>"
 msgstr ""
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:89
-msgid "Select All"
+msgid "Select all shown"
 msgstr ""
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:90
-msgid "Select all books to add them to the calibre library."
+msgid "Select all books in the expanded sections."
+msgstr ""
+
+#: dialogs.py:96
+msgid "Select missing"
+msgstr ""
+
+#: dialogs.py:97
+msgid "Select books marked as missing from the current calibre library."
 msgstr ""
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:92
@@ -287,7 +295,7 @@ msgid "All with DRM"
 msgstr ""
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:93
-msgid "Select all books with DRM."
+msgid "Select books with DRM in the expanded sections."
 msgstr ""
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:95
@@ -295,11 +303,91 @@ msgid "All DRM free"
 msgstr ""
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:96
-msgid "Select all books without DRM."
+msgid "Select DRM-free books in the expanded sections."
 msgstr ""
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:146
 msgid "Title"
+msgstr ""
+
+#: dialogs.py:194
+msgid "In calibre"
+msgstr ""
+
+#: dialogs.py
+msgid "Unmatched books ({0})"
+msgstr ""
+
+#: dialogs.py
+msgid "Matched books ({0})"
+msgstr ""
+
+#: dialogs.py:197
+msgid "Shows saved matches and automatic matches by title and author."
+msgstr ""
+
+#: dialogs.py:244
+msgid "Unknown"
+msgstr ""
+
+#: dialogs.py:245
+msgid "The Kobo title or author is missing."
+msgstr ""
+
+#: dialogs.py:247
+msgid "Yes"
+msgstr ""
+
+#: dialogs.py:247
+msgid "No"
+msgstr ""
+
+#: dialogs.py:108
+msgid "Import selected"
+msgstr ""
+
+#: dialogs.py:109
+msgid "Close"
+msgstr ""
+
+#: dialogs.py match_dialog.py
+msgid "Match to library"
+msgstr ""
+
+#: dialogs.py:140
+msgid "Could not save the library match."
+msgstr ""
+
+#: dialogs.py:240
+msgid "Matched"
+msgstr ""
+
+#: dialogs.py:241
+msgid "Saved match to calibre book #{0}."
+msgstr ""
+
+#: match_dialog.py
+msgid "ID"
+msgstr ""
+
+#: match_dialog.py
+msgid "Authors"
+msgstr ""
+
+#: match_dialog.py
+msgid "Search by title, author, or calibre ID"
+msgstr ""
+
+#: match_dialog.py
+msgid "No matching books. Try part of a title or an author name."
+msgstr ""
+
+#: match_dialog.py
+msgid "Save match"
+msgstr ""
+
+#: match_dialog.py
+msgid "Remove saved match"
 msgstr ""
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:146
