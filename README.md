@@ -1,21 +1,25 @@
-# Obok for calibre
+# Keybo for calibre
 
-Obok imports downloaded Kobo ebooks from Kobo Desktop or a connected Kobo eReader into your calibre library. The **Obok DeDRM** toolbar action shows which books are already in the current library and lets you choose which ones to import.
+<img src="src/images/keybo.png" alt="Keybo on the pages of an unlocked book" width="120">
+
+Keybo is a calibre plugin that removes DRM from downloaded Kobo ebooks and imports them into your library as EPUBs. It reads books from Kobo Desktop or a connected Kobo eReader. The book picker also shows which titles you already have in calibre.
 
 ## Install
 
-1. From the repository root, run `python make_release.py` to build `Obok_plugin.zip`.
-2. In calibre, open **Preferences → Plugins → Load plugin from file** and select `Obok_plugin.zip`. For a command-line install, run `calibre-customize --add-plugin Obok_plugin.zip`.
-3. Restart calibre and open **Obok DeDRM** from the toolbar or menu.
+1. Download `Keybo.zip` from a [GitHub release](https://github.com/CodingWithCalvin/Keybo/releases), or build it from the repository root with `python make_release.py`.
+2. In calibre, open **Preferences → Plugins → Load plugin from file** and select `Keybo.zip`. For a command-line install, run `calibre-customize --add-plugin Keybo.zip`.
+3. Restart calibre and open **Keybo** from the toolbar or menu. Choose the books you want and click **Import selected**. Keybo removes DRM as it imports each protected book.
+
+If you used an earlier Obok build, calibre lists Keybo as a separate plugin. Keybo picks up your existing Kobo settings and recognizes links you saved with this fork's **Match to library** command.
 
 ## Choose books to import
 
-Download your books in Kobo Desktop or connect your eReader before opening Obok. If both sources are available, Obok uses the connected reader. Disconnect it to browse your desktop books.
+Download your books in Kobo Desktop or connect your eReader before opening Keybo. If both sources are available, Keybo uses the connected reader. Disconnect it to browse your desktop books.
 
 | Picker section | What the status means |
 | --- | --- |
-| **Unmatched books** | **No** means Obok found no title-and-author match. **Unknown** means the Kobo title or author is missing and the book needs review. |
-| **Matched books** | **Yes** means Obok found a match automatically. **Matched** means you saved a link to a calibre entry. Expand this section to see those books. |
+| **Unmatched books** | **No** means Keybo found no title-and-author match. **Unknown** means the Kobo title or author is missing and the book needs review. |
+| **Matched books** | **Yes** means Keybo found a match automatically. **Matched** means you saved a link to a calibre entry. Expand this section to see those books. |
 
 Click **Select missing** to select the books marked **No**, review the selection, then click **Import selected**.
 
@@ -23,9 +27,9 @@ If you recognize a book listed as unmatched, right-click it and choose **Match t
 
 ## Configuration and troubleshooting
 
-Open **Preferences → Plugins**, select **Obok DeDRM**, and click **Customize plugin** to set the Kobo Desktop directory, enter an eReader serial number, or choose how to handle duplicate books.
+Open **Preferences → Plugins**, select **Keybo**, and click **Customize plugin** to set the Kobo Desktop directory, enter an eReader serial number, or choose how to handle duplicate books.
 
-To report a problem, restart calibre in debug mode, reproduce the issue, and close calibre to view the log. Include the relevant error, your calibre and Obok versions, and whether you used Kobo Desktop or an eReader.
+To report a problem, restart calibre in debug mode, reproduce the issue, and close calibre to view the log. Include the relevant error, your calibre and Keybo versions, and whether you used Kobo Desktop or an eReader.
 
 ## Development
 
@@ -37,6 +41,16 @@ python -m pytest
 ```
 
 When `calibre-debug` is on your PATH, the suite also exercises the picker using a temporary calibre profile and library.
+
+## Release a version
+
+Keybo starts at **1.0.0**. The calibre plugin and build both read the version tuple in [src/obok/version.py](src/obok/version.py). Increment the patch for a fix, the minor version for a compatible feature, or the major version for a breaking change.
+
+1. Set the version tuple, update [CHANGELOG.md](CHANGELOG.md), and merge the changes into `main`.
+2. From the release commit, run `python make_release.py --tag v1.0.0`, substituting the intended version. The build checks that the tag matches the plugin version.
+3. Tag that commit with `git tag -a v1.0.0 -m "Release 1.0.0"` and push the tag with `git push origin v1.0.0`, using the same version throughout.
+
+Pull requests and pushes to `main` run the test suite and build an installable ZIP. Pushing a version tag also publishes the tested ZIP and generated notes in a GitHub release.
 
 ## Credits
 

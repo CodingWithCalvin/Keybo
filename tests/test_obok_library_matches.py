@@ -1,4 +1,4 @@
-"""Exercise the Obok book picker with calibre's own database and Qt runtime."""
+"""Exercise the Keybo book picker with calibre's own database and Qt runtime."""
 import os
 import shutil
 import subprocess
@@ -14,7 +14,7 @@ def test_saved_match_in_book_picker(tmp_path):
         pytest.skip('calibre-debug is not installed')
 
     source = Path(__file__).resolve().parents[1] / 'src'
-    package = shutil.make_archive(str(tmp_path / 'obok'), 'zip', source)
+    package = shutil.make_archive(str(tmp_path / 'Keybo'), 'zip', source)
     env = dict(os.environ, CALIBRE_CONFIG_DIRECTORY=str(tmp_path / 'profile'),
                QT_QPA_PLATFORM='offscreen')
     env.pop('CALIBRE_OVERRIDE_DATABASE_PATH', None)
@@ -44,16 +44,32 @@ def check_book_picker(package, library):
     from calibre.ebooks.metadata.book.base import Metadata
     from calibre.gui2 import Application
     from calibre.library import db
+    from calibre.utils.config import JSONConfig
 
     app = Application([])
-    loader.load(package)
-    from calibre_plugins.obok_dedrm.action import InterfacePluginAction
-    from calibre_plugins.obok_dedrm.dialogs import BookListTableWidget, Qt
-    from calibre_plugins.obok_dedrm.library_matches import save_match, saved_matches
-    from calibre_plugins.obok_dedrm.utilities import set_plugin_icon_resources
+    previous = JSONConfig('plugins/obok_dedrm_prefs')
+    with previous:
+        previous['kobo_serials'] = ['example-serial']
+        previous['kobo_directory'] = '/previous/kobo'
+        previous['finding_homes_for_formats'] = 'Never'
+    previous_bytes = Path(previous.file_path).read_bytes()
+
+    plugin = loader.load(package)
+    from calibre_plugins.keybo import PLUGIN_VERSION
+    from calibre_plugins.keybo.obok import obok
+    from calibre_plugins.keybo.obok.version import VERSION
+    from calibre_plugins.keybo.action import InterfacePluginAction
+    from calibre_plugins.keybo.dialogs import BookListTableWidget, Qt
+    from calibre_plugins.keybo.library_matches import save_match, saved_matches
+    from calibre_plugins.keybo.utilities import set_plugin_icon_resources
+
+    assert plugin.name == 'Keybo'
+    assert plugin.version == VERSION
+    assert PLUGIN_VERSION == obok.__version__ == '.'.join(map(str, VERSION))
+    check_migrated_prefs(previous, previous_bytes)
 
     with ZipFile(package) as archive:
-        set_plugin_icon_resources('Obok DeDRM', {'images/obok.png': archive.read('images/obok.png')})
+        set_plugin_icon_resources('Keybo', {'images/keybo.png': archive.read('images/keybo.png')})
 
     def kobo_book(volumeid, title):
         return SimpleNamespace(volumeid=volumeid, title=title, author='Kobo author',
@@ -71,7 +87,9 @@ def check_book_picker(package, library):
         check_status = InterfacePluginAction.get_library_status
         assert check_status(SimpleNamespace(db=first.new_api), [shared]) == {'shared': True}
         target = first.new_api.create_book_entry(Metadata('Local title', ['Local author']))
-        save_match(first.new_api, linked.volumeid, target)
+        legacy_key = 'file%3A///linked'
+        legacy_uuid = first.new_api.field_for('uuid', target)
+        first.new_api.set_pref(legacy_key, legacy_uuid, namespace='obok_dedrm_library_matches')
 
     with closing(db(library)) as reopened:
         api = reopened.new_api
@@ -94,17 +112,50 @@ def check_book_picker(package, library):
         action = SimpleNamespace(db=api)
         check_grouped_picker(app, action, all_books, check_status(action, all_books), target, other_target)
 
-        api.remove_books({target})
+        save_match(api, linked.volumeid, other_target)
+        assert saved_matches(api, books) == {linked.volumeid: other_target}
+        assert api.pref(legacy_key, namespace='obok_dedrm_library_matches') == legacy_uuid
+        save_match(api, linked.volumeid, None)
         assert saved_matches(api, books) == {}
+
+    with closing(db(library)) as restarted:
+        api = restarted.new_api
+        assert saved_matches(api, books) == {}
+        assert api.pref(legacy_key, namespace='obok_dedrm_library_matches') == legacy_uuid
+        save_match(api, linked.volumeid, other_target)
+        api.remove_books({other_target})
+        assert saved_matches(api, books) == {}
+
+
+def check_migrated_prefs(previous, previous_bytes):
+    from calibre.utils.config import JSONConfig
+    from calibre_plugins.keybo.config import ConfigWidget, load_plugin_prefs, plugin_prefs
+
+    assert Path(plugin_prefs.file_path) == Path(JSONConfig('plugins/keybo_prefs').file_path)
+    widget = ConfigWidget(None)
+    assert widget.tmpserials == previous['kobo_serials']
+    assert widget.kobodirectory == previous['kobo_directory']
+    assert plugin_prefs['finding_homes_for_formats'] == 'Never'
+
+    widget.tmpserials.clear()
+    widget.kobodirectory = '/keybo/kobo'
+    widget.save_settings()
+    widget.close()
+    reloaded = load_plugin_prefs()
+    assert reloaded['kobo_serials'] == []
+    assert reloaded['kobo_directory'] == '/keybo/kobo'
+    assert Path(previous.file_path).read_bytes() == previous_bytes
 
 
 def check_grouped_picker(app, action, books, status, target, other_target):
     from unittest.mock import patch
 
-    from calibre_plugins.obok_dedrm.dialogs import MatchLibraryDialog, Qt, SelectionDialog
-    from calibre_plugins.obok_dedrm.library_matches import saved_matches
+    from calibre_plugins.keybo import PLUGIN_VERSION
+    from calibre_plugins.keybo.dialogs import MatchLibraryDialog, Qt, SelectionDialog
+    from calibre_plugins.keybo.library_matches import saved_matches
 
     dialog = SelectionDialog(None, action, books, status)
+    assert dialog.windowTitle() == 'Keybo v' + PLUGIN_VERSION
     dialog.show()
     app.processEvents()
     upper, lower = dialog.unmatched_table, dialog.matched_table

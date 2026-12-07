@@ -5,7 +5,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: obok\n"
+"Project-Id-Version: Keybo\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2014-11-17 12:51+0100\n"
 "PO-Revision-Date: 2014-11-17 21:32+0100\n"
@@ -31,8 +31,8 @@ msgid "Legacy key found: "
 msgstr "Clave antigua localizada:"
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\action.py:93
-msgid "Trouble retrieving keys with newer obok method."
-msgstr "Problema al obtener las claves con el nuevo método obok"
+msgid "Could not retrieve keys from the Kobo library."
+msgstr "No se pudieron obtener las claves de la biblioteca de Kobo."
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\action.py:97
 msgid "Found {0} possible keys to try."
@@ -269,9 +269,9 @@ msgid "Undefined"
 msgstr "Indefinido"
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\config.py:30
-msgid "When should Obok try to insert EPUBs into existing calibre entries?"
+msgid "When should Keybo try to insert EPUBs into existing calibre entries?"
 msgstr ""
-"¿Cuándo debería Obok tratar de insertar EPUB en las entradas de calibre que "
+"¿Cuándo debería Keybo tratar de insertar EPUB en las entradas de calibre que "
 "ya existen?"
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\config.py:33
@@ -298,10 +298,6 @@ msgstr "Nunca"
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\utilities.py:150
 msgid " v"
 msgstr "v"
-
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:65
-msgid "Obok DeDRM"
-msgstr "Obok DeDRM"
 
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\dialogs.py:68
 msgid "<a href=\"http://www.foo.com/\">Help</a>"

@@ -1,5 +1,5 @@
 name: Question or bug report
-description: Ask a question or report a problem with Obok for calibre.
+description: Ask a question or report a problem with Keybo for calibre.
 body:
   - type: textarea
     id: question
@@ -15,7 +15,7 @@ body:
   - type: input
     id: plugin-version
     attributes:
-      label: Which version of Obok DeDRM are you running?
+      label: Which version of Keybo are you running?
       description: For a local build, include the commit if known.
     validations:
       required: true

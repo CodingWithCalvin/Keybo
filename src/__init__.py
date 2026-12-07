@@ -10,23 +10,21 @@ __docformat__ = 'restructuredtext en'
 #####################################################################
 
 from calibre.customize import InterfaceActionBase
+from calibre_plugins.keybo.obok.version import PLUGIN_NAME, VERSION as PLUGIN_VERSION_TUPLE, __version__
 
 try:
     load_translations()
 except NameError:
     pass # load_translations() added in calibre 1.9
 
-PLUGIN_NAME = 'Obok DeDRM'
 PLUGIN_SAFE_NAME = PLUGIN_NAME.strip().lower().replace(' ', '_')
 PLUGIN_DESCRIPTION = _('Removes DRM from Kobo kepubs and adds them to the library.')
-PLUGIN_VERSION_TUPLE = (10, 0, 9)
-PLUGIN_VERSION = '.'.join([str(x) for x in PLUGIN_VERSION_TUPLE])
-__version__ = PLUGIN_VERSION
+PLUGIN_VERSION = __version__
 HELPFILE_NAME = PLUGIN_SAFE_NAME + '_Help.htm'
-PLUGIN_AUTHORS = 'Anon'
+PLUGIN_AUTHORS = 'CodingWithCalvin and the Obok contributors'
 #####################################################################
 
-class ObokDeDRMAction(InterfaceActionBase):
+class KeyboAction(InterfaceActionBase):
 
     name                    = PLUGIN_NAME
     description             = PLUGIN_DESCRIPTION
@@ -66,7 +64,7 @@ class ObokDeDRMAction(InterfaceActionBase):
         so by default no user configuration is possible.
         '''
         if self.actual_plugin_:
-            from calibre_plugins.obok_dedrm.config import ConfigWidget
+            from calibre_plugins.keybo.config import ConfigWidget
             return ConfigWidget(self.actual_plugin_)
 
     def save_settings(self, config_widget):

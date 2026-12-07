@@ -3,24 +3,35 @@
 
 # vim:fileencoding=UTF-8:ts=4:sw=4:sta:et:sts=4:ai
 
+import os
+
 from PyQt5.Qt import (Qt, QGroupBox, QListWidget, QLineEdit, QDialogButtonBox, QWidget, QLabel, QDialog, QVBoxLayout, QAbstractItemView, QIcon, QHBoxLayout, QComboBox, QListWidgetItem, QFileDialog)
 from PyQt5 import Qt as QtGui
 
 from calibre.gui2 import (error_dialog, question_dialog, info_dialog, open_url)
-from calibre.utils.config import JSONConfig, config_dir
+from calibre.utils.config import JSONConfig
+from calibre_plugins.keybo import PLUGIN_NAME, PLUGIN_VERSION
+from calibre_plugins.keybo.utilities import debug_print
 
-plugin_prefs = JSONConfig('plugins/obok_dedrm_prefs')
-plugin_prefs.defaults['finding_homes_for_formats'] = 'Ask'
-plugin_prefs.defaults['kobo_serials'] = []
-plugin_prefs.defaults['kobo_directory'] = u''
 
-from calibre_plugins.obok_dedrm.__init__ import PLUGIN_NAME, PLUGIN_VERSION
-from calibre_plugins.obok_dedrm.utilities import (debug_print)
+def load_plugin_prefs():
+    prefs = JSONConfig('plugins/keybo_prefs')
+    prefs.defaults.update(finding_homes_for_formats='Ask', kobo_serials=[], kobo_directory='')
+    if not os.path.exists(prefs.file_path):
+        previous = JSONConfig('plugins/obok_dedrm_prefs')
+        with prefs:
+            for key in prefs.defaults:
+                if key in previous:
+                    prefs[key] = previous[key]
+    return prefs
+
+
+plugin_prefs = load_plugin_prefs()
 try:
-    debug_print("obok::config.py - loading translations")
+    debug_print("keybo::config.py - loading translations")
     load_translations()
 except NameError:
-    debug_print("obok::config.py - exception when loading translations")
+    debug_print("keybo::config.py - exception when loading translations")
     pass # load_translations() added in calibre 1.9
 
 class ConfigWidget(QWidget):
@@ -35,7 +46,7 @@ class ConfigWidget(QWidget):
         self.tmpserials = list(plugin_prefs['kobo_serials'])
         self.kobodirectory = plugin_prefs['kobo_directory']
 
-        combo_label = QLabel(_('When should Obok try to insert EPUBs into existing calibre entries?'), self)
+        combo_label = QLabel(_('When should Keybo try to insert EPUBs into existing calibre entries?'), self)
         layout.addWidget(combo_label)
         self.find_homes = QComboBox()
         self.find_homes.setToolTip(_('<p>Default behavior when duplicates are detected. None of the choices will cause calibre ebooks to be overwritten'))

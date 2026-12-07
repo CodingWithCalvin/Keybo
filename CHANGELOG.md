@@ -1,8 +1,9 @@
-# Obok changelog
+# Keybo changelog
 
-## Unreleased
+## Keybo 1.0.0 (unreleased)
 
-- Build the directly installable `Obok_plugin.zip` from the Obok source tree.
+- Introduce Keybo as a separately installable fork of Obok. Existing Kobo settings and saved library matches carry over.
+- Build `Keybo.zip` for installation in calibre. The release workflow checks the Git tag against the plugin version before publishing the ZIP.
 - The book picker shows unmatched books first and keeps matched books in a collapsed section. Select missing books for import or right-click a Kobo book to save a link to an existing calibre entry.
 - Match books by title and author, including Kobo credits that list multiple full names separated by commas.
 - Fixed Kobo Desktop library detection on Windows with Python 3 and bounded the Linux search for the library.

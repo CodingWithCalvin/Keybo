@@ -1,0 +1,65 @@
+name: Release Keybo
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: ${{ !github.event.deleted }}
+    uses: ./.github/workflows/main.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Keybo.zip
+          skip-decompress: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if state=$(gh release view "$RELEASE_TAG" --json isDraft,assets --jq '
+            if .isDraft then "draft"
+            else first(.assets[] | select(.name == "Keybo.zip") |
+              if .state == "starter" then "starter:" + .apiUrl
+              else .digest // "unknown-digest" end) // "missing-asset" end'); then
+            case "$state" in
+              draft)
+                gh release upload "$RELEASE_TAG" Keybo.zip --clobber
+                gh release edit "$RELEASE_TAG" --draft=false
+                ;;
+              missing-asset|starter:*)
+                if [[ "$state" == starter:* ]]; then
+                  gh api --method DELETE "${state#starter:}"
+                fi
+                gh release upload "$RELEASE_TAG" Keybo.zip
+                ;;
+              *)
+                checksum=$(sha256sum Keybo.zip)
+                if [[ "$state" != "sha256:${checksum%% *}" ]]; then
+                  echo "::error::Published Keybo.zip has a different or missing SHA-256 digest for $RELEASE_TAG"
+                  exit 1
+                fi
+                echo "Published Keybo.zip matches the build for $RELEASE_TAG"
+                ;;
+            esac
+          else
+            gh release create "$RELEASE_TAG" Keybo.zip --verify-tag --generate-notes --title "Keybo $RELEASE_TAG"
+          fi

@@ -1,8 +1,13 @@
-name: Test and package Obok
+name: Test and package Keybo
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        description: Tag to check against the plugin version when building a release
 
 permissions:
   contents: read
@@ -21,11 +26,20 @@ jobs:
       - name: Run tests
         run: /usr/bin/python3 -m pytest
 
-      - name: Package Obok
-        run: python3 make_release.py
+      - name: Package Keybo
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            python3 make_release.py --tag "$RELEASE_TAG"
+          else
+            python3 make_release.py
+          fi
 
       - uses: actions/upload-artifact@v7
         with:
-          path: Obok_plugin.zip
+          name: Keybo.zip
+          path: Keybo.zip
           archive: false
+          overwrite: true
           if-no-files-found: error

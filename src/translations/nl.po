@@ -5,7 +5,7 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: obok\n"
+"Project-Id-Version: Keybo\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2014-10-19 10:28+0200\n"
 "PO-Revision-Date: 2014-10-23 14:08+0100\n"
@@ -42,10 +42,6 @@ msgid ""
 msgstr ""
 "<p>Standaard gedrag wanneer er duplicaten worden geconstateerd. Geen van de "
 "opties zal reeds bestaande ebooks in de Calibre bibliotheek overschrijven."
-
-#: dialogs.py:58
-msgid "Obok DeDRM"
-msgstr "Obok DeDRM"
 
 #: dialogs.py:68
 msgid "<a href=\"http://www.foo.com/\">Help</a>"

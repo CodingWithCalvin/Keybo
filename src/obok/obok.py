@@ -168,8 +168,11 @@
 """Manage all Kobo books, either encrypted or DRM-free."""
 from __future__ import print_function
 
-__version__ = '10.0.9'
-__about__ =  "Obok v{0}\nCopyright © 2012-2023 Physisticated et al.".format(__version__)
+if __package__:
+    from .version import PLUGIN_NAME, __version__
+else:  # Running this file directly, or importing it as a standalone module
+    from version import PLUGIN_NAME, __version__
+__about__ = "{0} v{1}\nCopyright © 2012-2023 Physisticated et al.".format(PLUGIN_NAME, __version__)
 
 import sys
 import os
@@ -401,8 +404,8 @@ class KoboLibrary(object):
                     found = cached_kobodir_linux()
                     if found is None:
                         print("Kobo.sqlite not found under {0}. If Kobo Desktop is installed elsewhere, "
-                              "set the Kobo directory in the Obok plugin settings.".format(
-                              ", ".join(KOBODIR_LINUX_ROOTS)))
+                              "set the Kobo directory in the {1} plugin settings.".format(
+                              ", ".join(KOBODIR_LINUX_ROOTS), PLUGIN_NAME))
                     else:
                         self.kobodir = found
 

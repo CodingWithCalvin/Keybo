@@ -21,8 +21,7 @@ from calibre import prints
 from calibre.gui2 import (error_dialog, gprefs)
 from calibre.gui2.actions import menu_action_unique_name
 
-from calibre_plugins.obok_dedrm.__init__ import (PLUGIN_NAME,
-                    PLUGIN_SAFE_NAME, PLUGIN_VERSION, PLUGIN_DESCRIPTION)
+from calibre_plugins.keybo import PLUGIN_NAME, PLUGIN_VERSION
 
 plugin_ID = None
 plugin_icon_resources = {}
@@ -53,10 +52,10 @@ def debug_print(*args):
         prints('DEBUG: %6.1f'%(time.time()-BASE_TIME), *args)
 
 try:
-    debug_print("obok::utilities.py - loading translations")
+    debug_print("keybo::utilities.py - loading translations")
     load_translations()
 except NameError:
-    debug_print("obok::utilities.py - exception when loading translations")
+    debug_print("keybo::utilities.py - exception when loading translations")
     pass # load_translations() added in calibre 1.9
 
 def format_plural(number, possessive=False):

@@ -4,7 +4,9 @@ from __future__ import absolute_import, unicode_literals
 __license__ = 'GPL v3'
 
 
-MATCH_NAMESPACE = 'obok_dedrm_library_matches'
+MATCH_NAMESPACE = 'keybo_library_matches'
+LEGACY_MATCH_NAMESPACE = 'obok_dedrm_library_matches'
+_MISSING = object()
 
 
 def _match_key(volumeid):
@@ -16,7 +18,11 @@ def saved_matches(db, books):
     """Resolve the recorded Kobo volume IDs to books still in this library."""
     matches = {}
     for book in books:
-        uuid = db.pref(_match_key(book.volumeid), namespace=MATCH_NAMESPACE)
+        key = _match_key(book.volumeid)
+        uuid = db.pref(key, default=_MISSING, namespace=MATCH_NAMESPACE)
+        # A stored None is a link the user cleared in Keybo.
+        if uuid is _MISSING:
+            uuid = db.pref(key, namespace=LEGACY_MATCH_NAMESPACE)
         if uuid:
             book_id = db.lookup_by_uuid(uuid)
             if book_id is not None:

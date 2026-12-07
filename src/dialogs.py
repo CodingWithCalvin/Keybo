@@ -29,22 +29,20 @@ except ImportError:
 
 from calibre.gui2 import gprefs, warning_dialog, error_dialog
 from calibre.gui2.dialogs.message_box import MessageBox
-from calibre_plugins.obok_dedrm.library_matches import saved_matches, save_match
-from calibre_plugins.obok_dedrm.match_dialog import MatchLibraryDialog
+from calibre_plugins.keybo.library_matches import saved_matches, save_match
+from calibre_plugins.keybo.match_dialog import MatchLibraryDialog
 
 #from calibre.ptempfile import remove_dir
 
-from calibre_plugins.obok_dedrm.utilities import (SizePersistedDialog, ImageTitleLayout, 
-                                        showErrorDlg, get_icon, convert_qvariant, debug_print
-                                        )
-from calibre_plugins.obok_dedrm.__init__ import (PLUGIN_NAME,  
-                        PLUGIN_SAFE_NAME, PLUGIN_VERSION, PLUGIN_DESCRIPTION)
+from calibre_plugins.keybo.utilities import (SizePersistedDialog, ImageTitleLayout,
+                                            showErrorDlg, get_icon, convert_qvariant, debug_print)
+from calibre_plugins.keybo import PLUGIN_NAME, PLUGIN_VERSION
 
 try:
-    debug_print("obok::dialogs.py - loading translations")
+    debug_print("keybo::dialogs.py - loading translations")
     load_translations()
 except NameError:
-    debug_print("obok::dialogs.py - exception when loading translations")
+    debug_print("keybo::dialogs.py - exception when loading translations")
     pass # load_translations() added in calibre 1.9
 
 class SelectionDialog(SizePersistedDialog):
@@ -70,7 +68,7 @@ class SelectionDialog(SizePersistedDialog):
         self.setMinimumHeight(300)
         layout = QVBoxLayout(self)
         self.setLayout(layout)
-        title_layout = ImageTitleLayout(self, 'images/obok.png', _('Obok DeDRM'))
+        title_layout = ImageTitleLayout(self, 'images/keybo.png', PLUGIN_NAME)
         layout.addLayout(title_layout)
 
         help_label = QLabel(_('<a href="http://www.foo.com/">Help</a>'), self)

@@ -25,26 +25,25 @@ from calibre.ebooks.metadata import string_to_authors
 from calibre.ebooks.metadata.book.base import Metadata
 from calibre.ebooks.metadata.meta import get_metadata
 
-from calibre_plugins.obok_dedrm.dialogs import (SelectionDialog, DecryptAddProgressDialog,
-                                                AddEpubFormatsProgressDialog, ResultsSummaryDialog)
-from calibre_plugins.obok_dedrm.config import plugin_prefs as cfg
-from calibre_plugins.obok_dedrm.__init__ import (PLUGIN_NAME, PLUGIN_SAFE_NAME,
-                                PLUGIN_VERSION, PLUGIN_DESCRIPTION, HELPFILE_NAME)
-from calibre_plugins.obok_dedrm.utilities import (
+from calibre_plugins.keybo.dialogs import (SelectionDialog, DecryptAddProgressDialog,
+                                          AddEpubFormatsProgressDialog, ResultsSummaryDialog)
+from calibre_plugins.keybo.config import plugin_prefs as cfg
+from calibre_plugins.keybo import PLUGIN_NAME, PLUGIN_VERSION, PLUGIN_DESCRIPTION, HELPFILE_NAME
+from calibre_plugins.keybo.utilities import (
                             get_icon, set_plugin_icon_resources, showErrorDlg, format_plural,
                             debug_print
                             )
 
-from calibre_plugins.obok_dedrm.obok.obok import KoboLibrary
-from calibre_plugins.obok_dedrm.obok.legacy_obok import legacy_obok
+from calibre_plugins.keybo.obok.obok import KoboLibrary
+from calibre_plugins.keybo.obok.legacy_obok import legacy_obok
 
-PLUGIN_ICONS = ['images/obok.png']
+PLUGIN_ICONS = ['images/keybo.png']
 
 try:
-    debug_print("obok::action_err.py - loading translations")
+    debug_print("keybo::action.py - loading translations")
     load_translations()
 except NameError:
-    debug_print("obok::action_err.py - exception when loading translations")
+    debug_print("keybo::action.py - exception when loading translations")
     pass # load_translations() added in calibre 1.9
 
 def bhex(smth):
@@ -86,10 +85,10 @@ class InterfacePluginAction(InterfaceAction):
         set_plugin_icon_resources(PLUGIN_NAME, icon_resources)
 
         self.qaction.setIcon(get_icon(PLUGIN_ICONS[0]))
-        self.qaction.triggered.connect(self.launchObok)
+        self.qaction.triggered.connect(self.launch_keybo)
         self.gui.keyboard.finalize()
 
-    def launchObok(self):
+    def launch_keybo(self):
         '''
         Main processing/distribution method
         '''
@@ -104,7 +103,7 @@ class InterfacePluginAction(InterfaceAction):
         self.ids_of_new_books = []
         self.successful_format_adds =[]
         self.add_formats_cancelled = False
-        self.tdir = PersistentTemporaryDirectory('_obok', prefix='')
+        self.tdir = PersistentTemporaryDirectory('_keybo', prefix='')
         self.db = self.gui.current_db.new_api
         self.current_idx = self.gui.library_view.currentIndex()
 
@@ -150,7 +149,7 @@ class InterfacePluginAction(InterfaceAction):
         try:
             candidate_keys = self.library.userkeys
         except:
-            print (_('Trouble retrieving keys with newer obok method.'))
+            print (_('Could not retrieve keys from the Kobo library.'))
             traceback.print_exc()
         else:
             if len(candidate_keys):
@@ -166,7 +165,7 @@ class InterfacePluginAction(InterfaceAction):
         if dlg.exec_():
             books_to_import = dlg.getBooks()
             self.count = len(books_to_import)
-            debug_print("InterfacePluginAction::launchObok - number of books to decrypt: %d" % self.count)
+            debug_print("InterfacePluginAction::launch_keybo - number of books to decrypt: %d" % self.count)
             # Feed the titles, the callback function (self.get_decrypted_kobo_books)
             # and the Kobo library object to the ProgressDialog dispatcher.
             d = DecryptAddProgressDialog(self.gui, books_to_import, self.get_decrypted_kobo_books, self.library, 'kobo',
