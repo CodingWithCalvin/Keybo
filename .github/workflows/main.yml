@@ -6,14 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Optional tag to check against the plugin version (e.g. v1.0.0)
+        description: Optional version to embed in this preview (e.g. release/v1.2.3)
         type: string
         required: false
   workflow_call:
     inputs:
       release_tag:
         type: string
-        description: Tag to check against the plugin version when building a release
+        description: Release tag that supplies the packaged plugin version
 
 permissions:
   contents: read
@@ -36,19 +36,22 @@ jobs:
         id: package_zip
         shell: python
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag || (startsWith(github.ref, 'refs/tags/release/v') && github.ref_name) || '' }}
         run: |
           import os
+          import re
           import shutil
           from pathlib import Path
-          from runpy import run_path
           from tempfile import TemporaryDirectory
           from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
-          expected_tag = 'v' + run_path('src/obok/version.py')['__version__']
           release_tag = os.environ.get('RELEASE_TAG')
-          if release_tag and release_tag != expected_tag:
-              raise SystemExit(f'Expected release tag {expected_tag}, got {release_tag!r}')
+          if release_tag:
+              number = r'(0|[1-9][0-9]*)'
+              match = re.fullmatch(rf'release/v{number}\.{number}\.{number}', release_tag)
+              if not match:
+                  raise SystemExit(f'Expected release/vMAJOR.MINOR.PATCH, got {release_tag!r}')
+              version = tuple(map(int, match.groups()))
 
           ignore = shutil.ignore_patterns(
               '__pycache__', '.pytest_cache', '.mypy_cache', '.DS_Store', 'Thumbs.db',
@@ -58,6 +61,15 @@ jobs:
               staging = Path(work) / 'plugin'
               shutil.copytree('src', staging, ignore=ignore)
               shutil.copyfile('LICENSE', staging / 'LICENSE')
+              if release_tag:
+                  metadata = staging / 'obok' / 'version.py'
+                  contents, replacements = re.subn(
+                      r'^VERSION = .+$', f'VERSION = {version}',
+                      metadata.read_text(encoding='utf-8'), flags=re.MULTILINE,
+                  )
+                  if replacements != 1:
+                      raise SystemExit('Expected one VERSION assignment in obok/version.py')
+                  metadata.write_text(contents, encoding='utf-8', newline='\n')
               archive = Path(work) / 'Keybo.zip'
               names = sorted(p.relative_to(staging).as_posix() for p in staging.rglob('*') if p.is_file())
               with ZipFile(archive, 'w') as output:

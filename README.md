@@ -43,7 +43,7 @@ If you recognize an unmatched book, right-click it and choose **Match to library
 
 ### Source and format options • Unreleased
 
-The following controls are coming after **v1.0.0**. The published v1.0.0 ZIP imports EPUB and chooses the source automatically.
+The published **v1.0.0** ZIP imports EPUB and chooses the source automatically. To try the new controls, sign in to GitHub and download **Keybo.zip** from a successful [Test and package Keybo run on main](https://github.com/CodingWithCalvin/Keybo/actions/workflows/main.yml?query=branch%3Amain+event%3Apush).
 
 - **Source** opens on **Connected Device** when a Kobo is connected. Choose **Kobo Desktop** to browse the app's downloads or **Both** to see each Kobo volume once. Unavailable sources are grayed out. If both sources list the same book, Keybo prefers a downloaded copy and uses the reader's copy when both have the file.
 - **Import as** starts with **EPUB**. Choose **KEPUB** to keep the Kobo markup and store the book as KEPUB in calibre. Keybo remembers the format when you confirm an import. Your duplicate-book setting controls whether Keybo can add the selected format to an existing calibre entry alongside another format.

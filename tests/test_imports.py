@@ -14,7 +14,7 @@ def test_obok_module_imports(name):
 
 
 ROOT = Path(REPO_ROOT)
-SOURCES = sorted((ROOT / "src").rglob("*.py")) + [ROOT / "make_release.py"]
+SOURCES = sorted((ROOT / "src").rglob("*.py"))
 
 
 @pytest.mark.parametrize("path", SOURCES, ids=lambda p: str(p.relative_to(ROOT)))

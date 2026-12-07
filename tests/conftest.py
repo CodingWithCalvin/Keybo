@@ -1,4 +1,4 @@
-"""Make the build script and the standalone Obok modules importable in tests."""
+"""Make the standalone Obok modules importable in tests."""
 import os
 import sys
 

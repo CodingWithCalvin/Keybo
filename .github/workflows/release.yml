@@ -2,7 +2,7 @@ name: Release Keybo
 
 on:
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    tags: ['release/v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -23,18 +23,56 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - uses: actions/download-artifact@v8
         with:
           name: Keybo.zip
           skip-decompress: true
 
+      - name: Read release notes from the tagged changelog
+        id: changelog
+        shell: python
+        run: |
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ['RELEASE_TAG'].removeprefix('release/v')
+          path = Path('CHANGELOG.md')
+          changelog = path.read_text(encoding='utf-8') if path.is_file() else ''
+          notes = ''
+          for heading, body in re.findall(r'^##[ \t]+([^\n]+)\n(.*?)(?=^##[ \t]+|\Z)', changelog, re.M | re.S):
+              heading = re.sub(r'\[([^\]]+)\](?:\([^)]*\))?', r'\1', heading)
+              heading = re.sub(r'\s*(?:[-–]\s*)?\(?\d{4}-\d{2}-\d{2}\)?$', '', heading).strip()
+              if not body.strip():
+                  continue
+              if heading in (version, 'v' + version, 'Keybo ' + version, 'Keybo v' + version):
+                  notes = body.strip()
+                  break
+              if heading == 'Unreleased':
+                  notes = body.strip()
+          (Path(os.environ['RUNNER_TEMP']) / 'keybo-release-notes.md').write_text(notes, encoding='utf-8')
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          title="Keybo ${RELEASE_TAG#release/}"
+          notes="$RUNNER_TEMP/keybo-release-notes.md"
+          prepare_notes() {
+            if [[ ! -s "$notes" ]]; then
+              gh api 'repos/{owner}/{repo}/releases/generate-notes' -f tag_name="$RELEASE_TAG" --jq .body > "$notes"
+              printf '\n[Full changelog](%s/%s/blob/%s/CHANGELOG.md)\n' "$GITHUB_SERVER_URL" "$GH_REPO" "$GITHUB_SHA" >> "$notes"
+            fi
+          }
           if state=$(gh release view "$RELEASE_TAG" --json isDraft,assets --jq '
             if .isDraft then "draft"
             else first(.assets[] | select(.name == "Keybo.zip") |
@@ -42,8 +80,9 @@ jobs:
               else .digest // "unknown-digest" end) // "missing-asset" end'); then
             case "$state" in
               draft)
+                prepare_notes
                 gh release upload "$RELEASE_TAG" Keybo.zip --clobber
-                gh release edit "$RELEASE_TAG" --draft=false
+                gh release edit "$RELEASE_TAG" --title "$title" --notes-file "$notes" --draft=false
                 ;;
               missing-asset|starter:*)
                 if [[ "$state" == starter:* ]]; then
@@ -61,5 +100,6 @@ jobs:
                 ;;
             esac
           else
-            gh release create "$RELEASE_TAG" Keybo.zip --verify-tag --generate-notes --title "Keybo $RELEASE_TAG"
+            prepare_notes
+            gh release create "$RELEASE_TAG" Keybo.zip --verify-tag --title "$title" --notes-file "$notes"
           fi

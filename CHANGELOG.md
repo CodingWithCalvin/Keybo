@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Choose EPUB or KEPUB when importing. Keybo remembers the last confirmed format and can add it alongside another format in an existing calibre entry.
+- Choose Connected Device, Kobo Desktop, or Both in the book picker. Unavailable sources are grayed out, and Keybo shows setup instructions if neither source is ready.
+- Read the eReader serial number from `.kobo/version` when the Adobe device description is missing.
+- Publish an installable `Keybo.zip` and changelog notes when a `release/vMAJOR.MINOR.PATCH` tag is pushed. The tag sets the plugin version in the ZIP.
 - Require calibre 7.6.0 or later.
 - Include the GPL v3 license in the repository and inside `Keybo.zip`.
 - Document Kobo Desktop 4.38.23483 as a known-working Windows release.
