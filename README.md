@@ -15,13 +15,13 @@ Keybo removes DRM from downloaded Kobo ebooks and imports them into your calibre
 
 ## 📚 Features
 
-- Import Kobo books in batches as **EPUB** or **KEPUB**. KEPUB import is available in the unreleased build.
+- Import Kobo books in batches as **KEPUB** or **EPUB**. Keybo remembers your preferred format.
 - See which books are missing from the current calibre library. Books already in calibre appear in a separate, collapsed list.
 - Save a match when a Kobo title or author is spelled differently in calibre.
 
 ## 🔌 Install and connect
 
-1. Use **calibre 7.6.0 or later**. Download **Keybo.zip** from the [GitHub releases](https://github.com/CodingWithCalvin/Keybo/releases).
+1. Use **calibre 7.6.0 or later**. Download [Keybo.zip from the latest release](https://github.com/CodingWithCalvin/Keybo/releases/latest/download/Keybo.zip).
 2. In calibre, open **Preferences → Plugins → Load plugin from file**, select the ZIP, and restart calibre.
 3. Connect your eReader by USB, tap **Connect** on its screen, and wait for calibre to recognize it. If you use Kobo Desktop instead, sync the app and download the books you want. Kobo Desktop **4.38.23483** is verified on Windows. Compatibility with earlier versions is unconfirmed.
 4. Open **Keybo** from the calibre toolbar or menu.
@@ -41,9 +41,7 @@ Click **Select missing** to highlight every book marked **No**, or select indivi
 
 If you recognize an unmatched book, right-click it and choose **Match to library**. Search by title, author, or calibre ID, choose the entry, and click **Save match**. The book moves to **Matched books**. The link is specific to this calibre library and survives changes to the title or author. Use the same menu to change or remove it.
 
-### Source and format options • Unreleased
-
-The published **v1.0.0** ZIP imports EPUB and chooses the source automatically. To try the new controls, sign in to GitHub and download **Keybo.zip** from a successful [Test and package Keybo run on main](https://github.com/CodingWithCalvin/Keybo/actions/workflows/main.yml?query=branch%3Amain+event%3Apush).
+### Source and format options
 
 On the first startup with Keybo enabled, calibre shows its icon on the main toolbar with or without a reader connected. If you already placed Keybo in a toolbar or menu, it stays there. You can move or remove it under **Preferences → Toolbars & menus**.
 
@@ -55,9 +53,9 @@ On the first startup with Keybo enabled, calibre shows its icon on the main tool
 
 **Finding the books.** Once calibre recognizes a USB reader, Keybo reads a temporary copy of its `.kobo/KoboReader.sqlite` catalog. The catalog supplies titles and authors. Each book’s Kobo volume ID points to its downloaded file in `.kobo/kepub/`. With Kobo Desktop, Keybo uses the app’s local `Kobo.sqlite` catalog and the `kepub/` folder beside it. This is why a title can appear in the list before the book itself finishes downloading.
 
-**Finding the reader’s serial.** If you’ve entered serial numbers in **Customize plugin**, Keybo uses those. Otherwise it reads the `deviceSerial` value in `.adobe-digital-editions/device.xml` on the reader. Starting with the unreleased build, if that file is missing, unreadable, or has no serial, Keybo reads the first field before the comma in `.kobo/version`. The picker can show the USB catalog even when it can’t find a serial.
+**Finding the reader’s serial.** If you’ve entered serial numbers in **Customize plugin**, Keybo uses those. Otherwise it reads the `deviceSerial` value in `.adobe-digital-editions/device.xml` on the reader. If that file is missing, unreadable, or has no serial, Keybo reads the first field before the comma in `.kobo/version`. The picker can show the USB catalog even when it can’t find a serial.
 
-**Importing a book.** For a protected USB download, Keybo uses the reader’s serial and the Kobo account information in that catalog to identify the key that opens the book. Desktop downloads use the local Kobo account and computer identifiers, so you can import from Desktop with the reader unplugged. DRM-free downloads can be copied directly. When you click **Import selected**, Keybo adds a copy to calibre. Choosing KEPUB in the new picker preserves the Kobo reading-location markup in that copy.
+**Importing a book.** For a protected USB download, Keybo uses the reader’s serial and the Kobo account information in that catalog to identify the key that opens the book. Desktop downloads use the local Kobo account and computer identifiers, so you can import from Desktop with the reader unplugged. DRM-free downloads can be copied directly. When you click **Import selected**, Keybo adds a copy to calibre. Choosing KEPUB preserves the Kobo reading-location markup in that copy.
 
 ## 🔎 Troubleshooting
 

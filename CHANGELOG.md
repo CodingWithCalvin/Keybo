@@ -1,26 +1,22 @@
 # Keybo changelog
 
-## Unreleased
+## [Keybo 1.0.0](https://github.com/CodingWithCalvin/Keybo/releases/tag/release/v1.0.0) (2026-12-07)
 
+- Introduce Keybo as a separately installable fork of Obok. Existing Kobo settings and saved library matches carry over.
+- Import as KEPUB by default, or choose EPUB. Keybo remembers each format change and can add the selected format alongside another in an existing calibre entry.
+- Open the picker on **Both** to browse all available Kobo books, or switch to **Connected Device** or **Kobo Desktop**. Unavailable sources are grayed out, and Keybo shows setup instructions if neither source is ready.
 - Exclude Kobo samples from the picker. If one source holds a sample and the other holds the full book, **Both** shows the full book.
+- The book picker shows unmatched books first and keeps matched books in a collapsed section. Select missing books for import or right-click a Kobo book to save a link to an existing calibre entry.
+- Match books by title and author, including Kobo credits that list multiple full names separated by commas.
 - Open the book picker in a larger window that fits the current screen, and remember later size changes.
 - Fix the book picker crashing on open in calibre 9.20 when connecting to device notifications.
 - Give the Keybo lettering more space and follow the curves of the open pages.
 - Show Keybo on calibre’s main toolbar on first enable, with or without a connected reader. Existing menu placements and later toolbar edits are respected.
-- Import as KEPUB by default, or choose EPUB. Keybo remembers each format change and can add the selected format alongside another in an existing calibre entry.
-- Open the picker on Both to browse all available Kobo books, or switch to Connected Device or Kobo Desktop. Unavailable sources are grayed out, and Keybo shows setup instructions if neither source is ready.
 - Read the eReader serial number from `.kobo/version` when the Adobe device description is missing.
 - Publish an installable `Keybo.zip` and changelog notes when a `release/vMAJOR.MINOR.PATCH` tag is pushed. The tag sets the plugin version in the ZIP.
 - Require calibre 7.6.0 or later.
 - Include the GPL v3 license in the repository and inside `Keybo.zip`.
 - Document Kobo Desktop 4.38.23483 as a known-working Windows release.
-
-## [Keybo 1.0.0](https://github.com/CodingWithCalvin/Keybo/releases/tag/v1.0.0) (2026-12-07)
-
-- Introduce Keybo as a separately installable fork of Obok. Existing Kobo settings and saved library matches carry over.
-- Build `Keybo.zip` for installation in calibre. The release workflow checks the Git tag against the plugin version before publishing the ZIP.
-- The book picker shows unmatched books first and keeps matched books in a collapsed section. Select missing books for import or right-click a Kobo book to save a link to an existing calibre entry.
-- Match books by title and author, including Kobo credits that list multiple full names separated by commas.
 - Fixed Kobo Desktop library detection on Windows with Python 3 and bounded the Linux search for the library.
 - Apply serial number edits when the user saves the plugin configuration. Restored legacy cookie key retrieval.
 - Fixed imports when some ebooks have yet to download. Thanks to precondition.
