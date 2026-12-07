@@ -1,7 +1,7 @@
 name: Test and package Obok
 on:
   push:
-    branches: [master]
+    branches: [main]
   pull_request:
 
 permissions:
