@@ -1,6 +1,12 @@
 # Keybo changelog
 
-## Keybo 1.0.0 (unreleased)
+## Unreleased
+
+- Require calibre 7.6.0 or later.
+- Include the GPL v3 license in the repository and inside `Keybo.zip`.
+- Document Kobo Desktop 4.38.23483 as a known-working Windows release.
+
+## [Keybo 1.0.0](https://github.com/CodingWithCalvin/Keybo/releases/tag/v1.0.0) (2026-12-07)
 
 - Introduce Keybo as a separately installable fork of Obok. Existing Kobo settings and saved library matches carry over.
 - Build `Keybo.zip` for installation in calibre. The release workflow checks the Git tag against the plugin version before publishing the ZIP.

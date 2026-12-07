@@ -24,6 +24,7 @@ def make_release(tag=None):
     with tempfile.TemporaryDirectory(dir=root) as work:
         staging = Path(work) / source.name
         shutil.copytree(source, staging, ignore=IGNORE_JUNK)
+        shutil.copyfile(root / 'LICENSE', staging / 'LICENSE')
         archive = Path(work) / 'Keybo.zip'
         filenames = sorted(path.relative_to(staging).as_posix() for path in staging.rglob('*') if path.is_file())
         with ZipFile(archive, 'w') as output:

@@ -16,6 +16,7 @@ from make_release import IGNORE_JUNK
 def checkout(tmp_path):
     root = Path(__file__).resolve().parents[1]
     shutil.copyfile(root / 'make_release.py', tmp_path / 'make_release.py')
+    shutil.copyfile(root / 'LICENSE', tmp_path / 'LICENSE')
     shutil.copytree(root / 'src', tmp_path / 'src', ignore=IGNORE_JUNK)
     return tmp_path
 
@@ -42,8 +43,9 @@ def test_release_contains_only_keybo_plugin_files(checkout, tagged):
         assert {'__init__.py', 'action.py', 'obok/obok.py', 'images/keybo.png', 'keybo_Help.htm'} <= names
         assert {name for name in names if name.startswith('plugin-import-name-')} == {'plugin-import-name-keybo.txt'}
         assert 'images/obok.png' not in names
-        assert names == expected
-        for name in names:
+        assert names == expected | {'LICENSE'}
+        assert archive.read('LICENSE') == (checkout / 'LICENSE').read_bytes()
+        for name in expected:
             assert archive.read(name) == (source / name).read_bytes()
     assert all((source / name).is_file() for name in junk)
 
