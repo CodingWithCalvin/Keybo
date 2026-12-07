@@ -113,6 +113,7 @@ def check_book_picker(package, library):
         unknown.author = None
         all_books = [linked, missing, shared, unknown]
         action = SimpleNamespace(db=api)
+        check_picker_size(app, action)
         check_grouped_picker(app, action, all_books, check_status(action, all_books), target, other_target)
         check_source_picker(app, action, linked, missing, kobo_book('missing', 'Desktop edition'))
 
@@ -129,7 +130,108 @@ def check_book_picker(package, library):
         save_match(api, linked.volumeid, other_target)
         api.remove_books({other_target})
         assert saved_matches(api, books) == {}
-        check_import_formats(api, Path(package).parent)
+        gui_action = make_gui_action(api)
+        check_live_device_signals(gui_action)
+        check_import_formats(gui_action, api, Path(package).parent)
+    check_toolbar_startup(package, plugin)
+
+
+def check_picker_size(app, action):
+    from unittest.mock import patch
+    from calibre.gui2 import gprefs
+    from calibre_plugins.keybo.dialogs import SelectionDialog
+    from qt.core import QDialog, QRect, QScreen, QSize
+
+    def open_picker():
+        return SelectionDialog(None, action, 'usb', lambda _: ([], {}, ''), {'usb'})
+
+    def old_geometry(size):
+        dialog = QDialog()
+        dialog.resize(size)
+        return bytearray(dialog.saveGeometry())
+
+    legacy_key = 'Keyboplugin:selections dialog'
+    current_key = legacy_key + ':v2'
+    with patch.object(QScreen, 'availableGeometry', return_value=QRect(0, 0, 1920, 1080)):
+        fresh = open_picker()
+        assert fresh.size() == QSize(1440, 850)
+        fresh.reject()
+
+    del gprefs[current_key]
+    gprefs[legacy_key] = old_geometry(QSize(480, 360))
+    with patch.object(QScreen, 'availableGeometry', return_value=QRect(0, 0, 800, 700)):
+        upgraded = open_picker()
+        assert upgraded.size() == QSize(720, 630)
+        upgraded.show()
+        app.processEvents()
+        upgraded.resize(660, 500)
+        upgraded.reject()
+        gprefs.refresh()
+        reopened = open_picker()
+        assert reopened.size() == QSize(660, 500)
+        reopened.reject()
+
+        del gprefs[current_key]
+        gprefs[legacy_key] = old_geometry(QSize(750, 680))
+        larger = open_picker()
+        assert larger.size() == QSize(750, 680)
+        larger.reject()
+
+
+def check_toolbar_startup(package, plugin_class):
+    from unittest.mock import Mock
+
+    from calibre.gui2 import gprefs
+    from qt.core import QAction, QWidget
+
+    def start_plugin():
+        gui = QWidget()
+        gui.keyboard = Mock()
+        plugin = plugin_class(package).load_actual_plugin(gui)
+        plugin.plugin_path = package
+        plugin.qaction = QAction(gui)
+        plugin.genesis()
+        gprefs.refresh()
+
+    toolbar = 'action-layout-toolbar'
+    device = 'action-layout-toolbar-device'
+    menu = 'action-layout-menubar'
+    gprefs[toolbar] = []
+    gprefs[device] = []
+    start_plugin()
+    assert list(gprefs[toolbar]) == list(gprefs[device]) == ['Keybo']
+
+    # A later startup must retain an intentional removal and a custom order.
+    gprefs[toolbar] = ['Add Books']
+    gprefs[device] = ['Send To Device', 'Keybo', 'View']
+    start_plugin()
+    assert list(gprefs[toolbar]) == ['Add Books']
+    assert list(gprefs[device]) == ['Send To Device', 'Keybo', 'View']
+    gprefs[device] = ['View']
+    start_plugin()
+    assert list(gprefs[toolbar]) == ['Add Books']
+    assert list(gprefs[device]) == ['View']
+
+    # A user who already placed Keybo in a menu keeps that placement on upgrade.
+    del gprefs['keybo_toolbar_initialized']
+    gprefs[menu] = ['Preferences', 'Keybo']
+    start_plugin()
+    assert list(gprefs[menu]) == ['Preferences', 'Keybo']
+    assert list(gprefs[toolbar]) == ['Add Books']
+    assert list(gprefs[device]) == ['View']
+
+    # The native installer loads the action against an already running GUI
+    # before asking for locations. Choosing none leaves every layout alone.
+    del gprefs['keybo_toolbar_initialized']
+    gprefs[menu] = ['Preferences']
+    gui = QWidget()
+    gui.bars_manager = Mock()
+    plugin_class(package).load_actual_plugin(gui)
+    gprefs.refresh()
+    start_plugin()
+    assert list(gprefs[menu]) == ['Preferences']
+    assert list(gprefs[toolbar]) == ['Add Books']
+    assert list(gprefs[device]) == ['View']
 
 
 def check_no_source_action():
@@ -222,23 +324,28 @@ def write_sample_kepub(path, title, sentence):
     return chapter
 
 
-def check_import_formats(db, directory):
-    from io import BytesIO
+def make_gui_action(db):
     from types import SimpleNamespace
+    from unittest.mock import Mock
+    from qt.core import QWidget
+    from calibre_plugins.keybo.action import InterfacePluginAction
+
+    gui = QWidget()
+    gui.current_db = SimpleNamespace(new_api=db)
+    gui.library_view = Mock()
+    return InterfacePluginAction(gui, '')
+
+
+def check_import_formats(plugin, db, directory):
+    from io import BytesIO
     from unittest.mock import Mock, patch
     from zipfile import ZipFile
 
-    from qt.core import QWidget
     from calibre_plugins.keybo import action
     from calibre_plugins.keybo.obok.obok import KoboBook
 
     # Let the real action, progress dialogs and library API handle the import.
     # Supply the picker result directly and suppress the final modal report.
-    gui = QWidget()
-    gui.current_db = SimpleNamespace(new_api=db)
-    gui.library_view = Mock()
-    gui.device_signals = Mock()
-    plugin = action.InterfacePluginAction(gui, '')
     picker = Mock()
     picker.exec_.return_value = True
 
@@ -299,6 +406,63 @@ def check_import_formats(db, directory):
     [(metadata, formats)] = plugin.books_to_add
     assert metadata.title == 'Title from the output archive'
     assert formats == {'KEPUB': str(path)}
+
+
+def check_live_device_signals(plugin):
+    from unittest.mock import Mock, patch
+    from calibre.gui2.device import device_signals
+    from calibre_plugins.keybo import action
+
+    available = {'usb': '/reader', 'desktop': '/desktop'}
+    usb_catalog = Mock(kobodir='/reader', books=[])
+    initial_desktop = Mock(kobodir='/desktop', books=[])
+    desktop_catalog = Mock(kobodir='/desktop', books=[])
+    refreshed_desktop = Mock(kobodir='/desktop', books=[])
+
+    def hotplug(dialog):
+        combo = dialog.source_combo
+        usb_item = combo.model().item(combo.findData('usb'))
+        assert combo.currentData() == 'both' and usb_item.isEnabled()
+        combo.setCurrentIndex(combo.findData('usb'))
+        del available['usb']
+        device_signals.device_connection_changed.emit(False)
+        assert combo.currentData() == 'desktop' and not usb_item.isEnabled()
+        usb_catalog.close.assert_called_once()
+        initial_desktop.close.assert_called_once()
+
+        # A connection notification can precede mount availability.
+        device_signals.device_connection_changed.emit(True)
+        assert not usb_item.isEnabled()
+        available['usb'] = '/reader'
+        device_signals.device_metadata_available.emit()
+        assert usb_item.isEnabled() and combo.currentData() == 'desktop'
+        desktop_catalog.close.assert_called_once()
+        return dialog.Rejected
+
+    catalogs = [usb_catalog, initial_desktop, desktop_catalog, refreshed_desktop]
+    with patch.object(plugin, '_available_sources', side_effect=available.copy) as lookup, \
+            patch.object(action, 'KoboLibrary', side_effect=catalogs), \
+            patch.object(action.SelectionDialog, 'exec_', hotplug):
+        plugin.launch_keybo()
+        refreshed_desktop.close.assert_called_once()
+        lookup.reset_mock()
+        device_signals.device_connection_changed.emit(False)
+        device_signals.device_metadata_available.emit()
+        lookup.assert_not_called()
+
+    def single_source_picker(dialog):
+        assert dialog.source_combo.currentData() == 'both'
+        return dialog.Rejected
+
+    for name, path in available.items():
+        catalog = Mock(kobodir=path, books=[])
+        with patch.object(plugin, '_available_sources', return_value={name: path}), \
+                patch.object(action, 'KoboLibrary', return_value=catalog) as load, \
+                patch.object(action.SelectionDialog, 'exec_', single_source_picker):
+            plugin.launch_keybo()
+        load.assert_called_once()
+        assert load.call_args.kwargs['source'] == name
+        catalog.close.assert_called_once()
 
 
 def check_migrated_prefs(previous, previous_bytes):
@@ -400,6 +564,8 @@ def check_source_picker(app, action, linked, reader_book, desktop_book):
     def enabled_choices(combo):
         return {combo.itemData(i) for i in range(combo.count()) if combo.model().item(i).isEnabled()}
 
+    if 'import_format' in plugin_prefs:
+        del plugin_prefs['import_format']
     dialog = SelectionDialog(None, action, 'desktop', load_source, {'usb', 'desktop'})
     dialog.show()
     app.processEvents()
@@ -410,9 +576,7 @@ def check_source_picker(app, action, linked, reader_book, desktop_book):
     assert dialog.source_message.isVisible() and dialog.source_message.text() == sources['desktop'][2]
     assert combo.isEnabled() and not dialog.import_button.isEnabled()
     assert [dialog.format_combo.itemText(i) for i in range(dialog.format_combo.count())] == ['EPUB', 'KEPUB']
-    assert dialog.import_format == 'EPUB'
-    dialog.format_combo.setCurrentText('KEPUB')
-    assert dialog.import_format == 'KEPUB' and load_plugin_prefs()['import_format'] == 'EPUB'
+    assert dialog.import_format == 'KEPUB'
 
     combo.setCurrentIndex(combo.findData('usb'))
     assert combo.currentText() == 'Connected Device'
@@ -463,6 +627,7 @@ def check_source_picker(app, action, linked, reader_book, desktop_book):
     app.processEvents()
     assert live.import_format == 'KEPUB'
     live.format_combo.setCurrentText('EPUB')
+    assert load_plugin_prefs()['import_format'] == 'EPUB'
     combo = live.source_combo
     assert live.getBooks() == [reader_book]
     live.set_available_sources({'desktop'})
@@ -484,13 +649,16 @@ def check_source_picker(app, action, linked, reader_book, desktop_book):
     assert live.unmatched_table.book_at_row(0) is reader_book and live.getBooks() == []
     assert calls == ['usb', 'desktop', 'both', 'both', 'usb']
     live.close()
-    assert live.result() == live.Rejected and load_plugin_prefs()['import_format'] == 'KEPUB'
+    assert live.result() == live.Rejected and load_plugin_prefs()['import_format'] == 'EPUB'
+    plugin_prefs.refresh()
+    reopened = SelectionDialog(None, action, 'usb', load_source, {'usb'})
+    assert reopened.import_format == 'EPUB'
+    reopened.reject()
 
     plugin_prefs['import_format'] = 'unsupported'
     fallback = SelectionDialog(None, action, 'usb', load_source, {'usb'})
-    assert fallback.import_format == 'EPUB'
-    fallback.import_button.click()
-    assert fallback.result() == fallback.Accepted and load_plugin_prefs()['import_format'] == 'EPUB'
+    assert fallback.import_format == 'KEPUB'
+    fallback.reject()
 
 
 def check_match_context_menu(app, table, linked):

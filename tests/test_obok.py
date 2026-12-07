@@ -3,6 +3,7 @@ from contextlib import closing
 import sqlite3
 import sys
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 
@@ -132,6 +133,88 @@ def test_desktop_before_first_download(kobo_sources):
     (desktop / 'kepub').rmdir()
     with closing(obok.KoboLibrary(desktopkobodir=str(desktop), source='desktop')) as library:
         assert library.books == []
+
+
+def test_unreadable_preview_metadata_keeps_the_catalog_available(kobo_sources):
+    _, desktop = kobo_sources
+    with ZipFile(desktop / "kepub/local-book", "w") as archive:
+        archive.writestr("META-INF/container.xml", b'<?xml version="1.0" encoding="unknown-encoding"?><container/>')
+    with closing(obok.KoboLibrary(desktopkobodir=str(desktop), source="desktop")) as library:
+        assert [book.title for book in library.books] == ["Desktop book"]
+
+
+@pytest.mark.parametrize("source", ["usb", "desktop"])
+def test_catalog_omits_previews_and_keeps_full_editions(kobo_sources, source):
+    reader, desktop = kobo_sources
+    db_path = reader / ".kobo/KoboReader.sqlite" if source == "usb" else desktop / "Kobo.sqlite"
+    book_dir = db_path.parent / "kepub"
+    with closing(sqlite3.connect(db_path)) as db:
+        db.execute("ALTER TABLE content ADD Accessibility INTEGER")
+        db.execute("ALTER TABLE content ADD PreviewFileSize INTEGER")
+        db.execute("ALTER TABLE content ADD ___UserID TEXT")
+        db.execute("ALTER TABLE content ADD IsDownloaded INTEGER")
+        for volume, accessibility, preview_bytes, account, downloaded in [
+            ("catalog-preview", 6, None, "reader", 1),
+            ("cached-preview", -1, 20, "", 0),
+            ("ordinary-download", -1, 10, "", 1),
+            ("full-download", 1, 10, "reader", 1),
+            ("pending-full-download", 1, 20, "reader", 0),
+        ]:
+            db.execute("INSERT INTO content VALUES (?, ?, 'Author', NULL, ?, ?, ?, ?)",
+                       (volume, volume, accessibility, preview_bytes, account, downloaded))
+            if volume != "pending-full-download":
+                (book_dir / volume).write_bytes(b"x" * 20)
+        db.executemany("INSERT INTO content_keys VALUES (?)",
+                       [("catalog-preview",), ("pending-full-download",)])
+        db.commit()
+
+    with closing(obok.KoboLibrary([], str(reader), str(desktop), source=source)) as library:
+        assert {book.volumeid for book in library.books} == {
+            "local-book", "ordinary-download", "full-download", "pending-full-download",
+        }
+
+
+@pytest.mark.parametrize("same_reported_sizes", [False, True], ids=["legacy-schema", "identical-sizes"])
+def test_package_preview_does_not_shadow_full_copy_in_combined_catalog(kobo_sources, same_reported_sizes):
+    reader, desktop = kobo_sources
+    # Kobo can reference a locked page in the reading order without including
+    # the page in the ZIP. This distinguishes the sample when sizes cannot.
+    for directory, is_preview in [(reader / ".kobo", True), (desktop, False)]:
+        last_chapter = "kobo-locked.html" if is_preview else "ending.xhtml"
+        with ZipFile(directory / "kepub/local-book", "w") as archive:
+            archive.writestr("mimetype", "application/epub+zip")
+            archive.writestr("META-INF/container.xml", (
+                '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+                '<rootfiles><rootfile full-path="EPUB/novel.opf" media-type="application/oebps-package+xml"/>'
+                '</rootfiles></container>'
+            ))
+            archive.writestr("EPUB/novel.opf", (
+                '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
+                '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">local-book</dc:identifier>'
+                '<dc:title>Test novel</dc:title><dc:language>en</dc:language></metadata>'
+                '<manifest><item id="intro" href="intro.xhtml" media-type="application/xhtml+xml"/>'
+                f'<item id="end" href="{last_chapter}" media-type="application/xhtml+xml"/></manifest>'
+                '<spine><itemref idref="intro"/><itemref idref="end"/></spine></package>'
+            ))
+            archive.writestr("EPUB/intro.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body>Opening</body></html>')
+            if not is_preview:
+                archive.writestr("EPUB/ending.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><body>Ending</body></html>')
+
+        if same_reported_sizes:
+            db_path = directory / ("KoboReader.sqlite" if is_preview else "Kobo.sqlite")
+            size = (directory / "kepub/local-book").stat().st_size
+            with closing(sqlite3.connect(db_path)) as db:
+                db.execute("ALTER TABLE content ADD PreviewFileSize INTEGER")
+                db.execute("ALTER TABLE content ADD ___FileSize INTEGER")
+                db.execute("UPDATE content SET PreviewFileSize = ?, ___FileSize = ?", (size, size))
+                db.commit()
+
+    with closing(obok.KoboLibrary(device_path=str(reader), source="usb")) as usb, \
+            closing(obok.KoboLibrary(desktopkobodir=str(desktop), source="desktop")) as app:
+        assert usb.books == []
+        books, owners = obok.merge_source_books([(usb, usb.books), (app, app.books)])
+        assert [book.title for book in books] == ["Desktop book"]
+        assert owners == {"local-book": app}
 
 
 def test_merge_source_books_selects_downloaded_copy_and_routes_to_its_library(tmp_path):

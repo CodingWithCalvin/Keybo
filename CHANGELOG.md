@@ -2,8 +2,13 @@
 
 ## Unreleased
 
-- Choose EPUB or KEPUB when importing. Keybo remembers the last confirmed format and can add it alongside another format in an existing calibre entry.
-- Choose Connected Device, Kobo Desktop, or Both in the book picker. Unavailable sources are grayed out, and Keybo shows setup instructions if neither source is ready.
+- Exclude Kobo samples from the picker. If one source holds a sample and the other holds the full book, **Both** shows the full book.
+- Open the book picker in a larger window that fits the current screen, and remember later size changes.
+- Fix the book picker crashing on open in calibre 9.20 when connecting to device notifications.
+- Give the Keybo lettering more space and follow the curves of the open pages.
+- Show Keybo on calibre’s main toolbar on first enable, with or without a connected reader. Existing menu placements and later toolbar edits are respected.
+- Import as KEPUB by default, or choose EPUB. Keybo remembers each format change and can add the selected format alongside another in an existing calibre entry.
+- Open the picker on Both to browse all available Kobo books, or switch to Connected Device or Kobo Desktop. Unavailable sources are grayed out, and Keybo shows setup instructions if neither source is ready.
 - Read the eReader serial number from `.kobo/version` when the Adobe device description is missing.
 - Publish an installable `Keybo.zip` and changelog notes when a `release/vMAJOR.MINOR.PATCH` tag is pushed. The tag sets the plugin version in the ZIP.
 - Require calibre 7.6.0 or later.

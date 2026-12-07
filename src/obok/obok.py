@@ -182,6 +182,7 @@ import base64
 import binascii
 import re
 import zipfile
+import zlib
 import hashlib
 import xml.etree.ElementTree as ET
 import shutil
@@ -364,6 +365,39 @@ def merge_source_books(catalogs):
     return sorted(books.values(), key=lambda book: book.title or ''), library_by_volume
 
 
+def _is_kobo_preview(filename, accessibility, preview_size, full_size):
+    if accessibility == 6:  # Kobo's explicit preview content classification
+        return True
+    try:
+        size = os.path.getsize(filename)
+    except OSError:
+        return False
+    if size == 0:
+        return False
+    if preview_size != full_size:
+        if size == preview_size:
+            return True
+        if size == full_size:
+            return False
+
+    # Older catalogs can lack sizes. Kobo samples point omitted chapters at
+    # this placeholder, even when the placeholder itself is absent from the ZIP.
+    try:
+        with zipfile.ZipFile(filename) as archive:
+            container = ET.fromstring(archive.read('META-INF/container.xml'))
+            for rootfile in container.findall('.//{*}rootfile'):
+                package = ET.fromstring(archive.read(rootfile.attrib['full-path']))
+                locked_ids = {
+                    item.get('id') for item in package.findall('./{*}manifest/{*}item')
+                    if item.get('href', '').rsplit('/', 1)[-1].lower() == 'kobo-locked.html'
+                }
+                if any(ref.get('idref') in locked_ids for ref in package.findall('./{*}spine/{*}itemref')):
+                    return True
+    except (OSError, EOFError, LookupError, ValueError, RuntimeError, zlib.error, zipfile.BadZipFile, ET.ParseError):
+        pass  # A missing or unreadable package is not evidence of a sample.
+    return False
+
+
 class KoboLibrary(object):
     """The Kobo library.
 
@@ -421,8 +455,7 @@ class KoboLibrary(object):
             self.__sqlite.text_factory = lambda b: b.decode("utf-8", errors="ignore")
             self.__cursor = self.__sqlite.cursor()
             self._userkeys = []
-            self._books = []
-            self._volumeID = []
+            self._books = None
             self._serials = serials
 
     def close (self):
@@ -446,26 +479,40 @@ class KoboLibrary(object):
     @property
     def books (self):
         """The list of KoboBook objects in the library."""
-        if len(self._books) != 0:
+        if self._books is not None:
             return self._books
-        """Drm-ed kepub"""
-        for row in self.__cursor.execute('SELECT DISTINCT volumeid, Title, Attribution, Series FROM content_keys, content WHERE contentid = volumeid'):
-            self._books.append(KoboBook(row[0], row[1], self.__bookfile(row[0]), 'kepub', self.__cursor, author=row[2], series=row[3]))
-            self._volumeID.append(row[0])
-        """Drm-free"""
+
+        columns = {row[1].lower() for row in self.__cursor.execute('PRAGMA table_info(content)')}
+        preview_fields = ('Accessibility', 'PreviewFileSize', '___FileSize')
+        fields = 'ContentID, Title, Attribution, Series, ' + ', '.join(
+            'CAST(content.{} AS INTEGER)'.format(field) if field.lower() in columns else 'NULL'
+            for field in preview_fields
+        )
+        books = []
+
+        def add_book(row, book_type):
+            volume_id, title, author, series, accessibility, preview_size, full_size = row
+            filename = self.__bookfile(volume_id)
+            if not _is_kobo_preview(filename, accessibility, preview_size, full_size):
+                books.append(KoboBook(volume_id, title, filename, book_type, self.__cursor,
+                                      author=author, series=series))
+
+        keyed = set()
+        for row in self.__cursor.execute('SELECT DISTINCT ' + fields + ' FROM content '
+                                         'WHERE ContentID IN (SELECT volumeid FROM content_keys)'):
+            keyed.add(row[0])
+            add_book(row, 'kepub')
+
         try:
             downloaded = os.listdir(self.bookdir)
         except FileNotFoundError:
             downloaded = []
-        for f in downloaded:
-            if(f not in self._volumeID):
-                row = self.__cursor.execute("SELECT Title, Attribution, Series FROM content WHERE ContentID = ?", (f,)).fetchone()
+        for volume_id in downloaded:
+            if volume_id not in keyed:
+                row = self.__cursor.execute('SELECT ' + fields + ' FROM content WHERE ContentID = ?', (volume_id,)).fetchone()
                 if row is not None:
-                    fTitle = row[0]
-                    self._books.append(KoboBook(f, fTitle, self.__bookfile(f), 'drm-free', self.__cursor, author=row[1], series=row[2]))
-                    self._volumeID.append(f)
-        """Sort"""
-        self._books.sort(key=lambda x: x.title or '')
+                    add_book(row, 'drm-free')
+        self._books = sorted(books, key=lambda book: book.title or '')
         return self._books
 
     def __bookfile (self, volumeid):

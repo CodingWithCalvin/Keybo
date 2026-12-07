@@ -18,8 +18,9 @@ try:
 except ImportError:
     from PyQt4.Qt import QToolButton, QUrl
 
-from calibre.gui2 import open_url, question_dialog
+from calibre.gui2 import gprefs, open_url, question_dialog
 from calibre.gui2.actions import InterfaceAction
+from calibre.gui2.device import device_signals
 from calibre.utils.config import config_dir
 from calibre.ptempfile import TemporaryDirectory, PersistentTemporaryFile
 
@@ -83,6 +84,13 @@ class InterfacePluginAction(InterfaceAction):
     popup_type = QToolButton.InstantPopup
     action_type = 'current'
 
+    def __init__(self, gui, site_customization):
+        super().__init__(gui, site_customization)
+        # The GUI installer's placement chooser loads the action after toolbars exist.
+        # Let its selections, including an empty selection, stand on the next startup.
+        if getattr(gui, 'bars_manager', None) is not None and not gprefs.get('keybo_toolbar_initialized', False):
+            gprefs['keybo_toolbar_initialized'] = True
+
     def genesis(self):
         icon_resources = self.load_resources(PLUGIN_ICONS)
         set_plugin_icon_resources(PLUGIN_NAME, icon_resources)
@@ -90,6 +98,19 @@ class InterfacePluginAction(InterfaceAction):
         self.qaction.setIcon(get_icon(PLUGIN_ICONS[0]))
         self.qaction.triggered.connect(self.launch_keybo)
         self.gui.keyboard.finalize()
+        self.configure_default_toolbar()
+
+    def configure_default_toolbar(self):
+        if gprefs.get('keybo_toolbar_initialized', False):
+            return
+        # The GUI installer may already have placed Keybo in a user-selected menu or toolbar.
+        already_placed = any(self.name in (gprefs.get('action-layout-' + location) or ())
+                             for location in self.all_locations)
+        with gprefs:
+            if not already_placed:
+                for key in ('action-layout-toolbar', 'action-layout-toolbar-device'):
+                    gprefs[key] = list(gprefs[key]) + [self.name]
+            gprefs['keybo_toolbar_initialized'] = True
 
     def launch_keybo(self):
         '''
@@ -123,8 +144,7 @@ class InterfacePluginAction(InterfaceAction):
             library_by_volume = {}
             load_source = partial(self._load_source, paths=paths, libraries=libraries,
                                   library_by_volume=library_by_volume, cleanup=cleanup)
-            initial = 'usb' if 'usb' in paths else 'desktop'
-            dlg = SelectionDialog(self.gui, self, initial, load_source, paths)
+            dlg = SelectionDialog(self.gui, self, 'both', load_source, paths)
 
             def device_changed(*args):
                 current = self._available_sources()
@@ -137,8 +157,7 @@ class InterfacePluginAction(InterfaceAction):
                     dlg.set_available_sources(paths)
 
             with ExitStack() as connections:
-                signals = self.gui.device_signals
-                for signal in (signals.device_connection_changed, signals.device_metadata_available):
+                for signal in (device_signals.device_connection_changed, device_signals.device_metadata_available):
                     signal.connect(device_changed)
                     connections.callback(signal.disconnect, device_changed)
                 if not dlg.exec_():

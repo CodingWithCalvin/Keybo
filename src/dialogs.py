@@ -29,7 +29,7 @@ except ImportError:
 
 from calibre.gui2 import gprefs, warning_dialog, error_dialog
 from calibre.gui2.dialogs.message_box import MessageBox
-from calibre_plugins.keybo.config import IMPORT_FORMATS, plugin_prefs
+from calibre_plugins.keybo.config import DEFAULT_IMPORT_FORMAT, IMPORT_FORMATS, plugin_prefs
 from calibre_plugins.keybo.library_matches import saved_matches, save_match
 from calibre_plugins.keybo.match_dialog import MatchLibraryDialog
 
@@ -50,6 +50,8 @@ class SelectionDialog(SizePersistedDialog):
     '''
     Dialog to select the kobo books to decrypt
     '''
+    legacy_geometry_key = PLUGIN_NAME + 'plugin:selections dialog'
+
     def __init__(self, gui, interface_action, source, load_source, available_sources):
         '''
         :param gui: Parent gui
@@ -63,7 +65,7 @@ class SelectionDialog(SizePersistedDialog):
         self.interface_action = interface_action
         self.load_source = load_source
 
-        SizePersistedDialog.__init__(self, gui, PLUGIN_NAME + 'plugin:selections dialog')
+        SizePersistedDialog.__init__(self, gui, self.legacy_geometry_key + ':v2')
         self.setWindowTitle(_(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
         self.setMinimumWidth(300)
         self.setMinimumHeight(300)
@@ -93,8 +95,8 @@ class SelectionDialog(SizePersistedDialog):
         self.format_combo = QComboBox(self)
         self.format_combo.addItems(IMPORT_FORMATS)
         previous_format = plugin_prefs['import_format']
-        if previous_format in IMPORT_FORMATS:
-            self.format_combo.setCurrentText(previous_format)
+        self.format_combo.setCurrentText(previous_format if previous_format in IMPORT_FORMATS else DEFAULT_IMPORT_FORMAT)
+        self.format_combo.currentTextChanged.connect(self._remember_import_format)
         format_label.setBuddy(self.format_combo)
         source_layout.addWidget(format_label)
         source_layout.addWidget(self.format_combo)
@@ -155,6 +157,28 @@ class SelectionDialog(SizePersistedDialog):
             self.unmatched_table.selectRow(0)
         self.source_combo.currentIndexChanged.connect(self._source_changed)
         self.resize_dialog()
+
+    def resize_dialog(self):
+        if self.geom and self.restoreGeometry(self.geom):
+            return
+
+        # Migrate the old compact default once, preserving any larger saved window.
+        legacy = gprefs.get(self.legacy_geometry_key)
+        restored = bool(legacy and self.restoreGeometry(legacy))
+        if restored and (self.isMaximized() or self.isFullScreen()):
+            return
+        screen = self.gui.screen() if self.gui is not None and not restored else self.screen()
+        area = screen.availableGeometry()
+        size = QSize(min(1440, area.width() * 9 // 10), min(850, area.height() * 9 // 10))
+        if restored:
+            size = size.expandedTo(self.size())
+            if size == self.size():
+                return
+        self.resize(size)
+        if restored:
+            frame = self.frameGeometry()
+            frame.moveCenter(area.center())
+            self.move(frame.topLeft())
 
     def set_available_sources(self, available_sources):
         combo = self.source_combo
@@ -267,7 +291,6 @@ class SelectionDialog(SizePersistedDialog):
         Build an index of the selected titles
         '''
         if any(table.selectionModel().hasSelection() for table in self._visible_tables()):
-            plugin_prefs['import_format'] = self.import_format
             self.accept()
         else:
             msg = 'You must make a selection!'
@@ -276,6 +299,9 @@ class SelectionDialog(SizePersistedDialog):
     @property
     def import_format(self):
         return self.format_combo.currentText()
+
+    def _remember_import_format(self, selected_format):
+        plugin_prefs['import_format'] = selected_format
 
     def getBooks(self):
         '''

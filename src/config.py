@@ -15,12 +15,13 @@ from calibre_plugins.keybo.utilities import debug_print
 
 
 IMPORT_FORMATS = ('EPUB', 'KEPUB')
+DEFAULT_IMPORT_FORMAT = 'KEPUB'
 
 
 def load_plugin_prefs():
     prefs = JSONConfig('plugins/keybo_prefs')
     prefs.defaults.update(finding_homes_for_formats='Ask', kobo_serials=[], kobo_directory='',
-                          import_format='EPUB')
+                          import_format=DEFAULT_IMPORT_FORMAT)
     if not os.path.exists(prefs.file_path):
         previous = JSONConfig('plugins/obok_dedrm_prefs')
         with prefs:
