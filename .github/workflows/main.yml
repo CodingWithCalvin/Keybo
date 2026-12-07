@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional tag to check against the plugin version (e.g. v1.0.0)
+        type: string
+        required: false
   workflow_call:
     inputs:
       release_tag:
@@ -21,25 +27,59 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends calibre python3-pycryptodome python3-pytest
+          sudo apt-get install -y --no-install-recommends calibre python3-pycryptodome python3-pytest python3-yaml
 
       - name: Run tests
         run: /usr/bin/python3 -m pytest
 
       - name: Package Keybo
+        id: package_zip
+        shell: python
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          if [[ -n "$RELEASE_TAG" ]]; then
-            python3 make_release.py --tag "$RELEASE_TAG"
-          else
-            python3 make_release.py
-          fi
+          import os
+          import shutil
+          from pathlib import Path
+          from runpy import run_path
+          from tempfile import TemporaryDirectory
+          from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
-      - uses: actions/upload-artifact@v7
+          expected_tag = 'v' + run_path('src/obok/version.py')['__version__']
+          release_tag = os.environ.get('RELEASE_TAG')
+          if release_tag and release_tag != expected_tag:
+              raise SystemExit(f'Expected release tag {expected_tag}, got {release_tag!r}')
+
+          ignore = shutil.ignore_patterns(
+              '__pycache__', '.pytest_cache', '.mypy_cache', '.DS_Store', 'Thumbs.db',
+              '*.pyc', '*.pyo', '*.tmp', '*.orig', '*.rej', '*.swp',
+          )
+          with TemporaryDirectory(dir='.') as work:
+              staging = Path(work) / 'plugin'
+              shutil.copytree('src', staging, ignore=ignore)
+              shutil.copyfile('LICENSE', staging / 'LICENSE')
+              archive = Path(work) / 'Keybo.zip'
+              names = sorted(p.relative_to(staging).as_posix() for p in staging.rglob('*') if p.is_file())
+              with ZipFile(archive, 'w') as output:
+                  for name in names:
+                      # Use fixed timestamps, Unix permissions and uncompressed data for reproducible builds.
+                      entry = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                      entry.create_system = 3
+                      entry.external_attr = 0o100644 << 16
+                      output.writestr(entry, (staging / name).read_bytes(), compress_type=ZIP_STORED)
+              archive.replace('Keybo.zip')
+
+      - name: Upload Keybo.zip
+        id: upload
+        uses: actions/upload-artifact@v7
         with:
           name: Keybo.zip
           path: Keybo.zip
           archive: false
           overwrite: true
           if-no-files-found: error
+
+      - name: Link the installable plugin
+        env:
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: printf '[Download Keybo.zip](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
