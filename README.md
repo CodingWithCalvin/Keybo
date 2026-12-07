@@ -15,7 +15,7 @@ Keybo removes DRM from downloaded Kobo ebooks and imports them into your calibre
 
 ## 📚 Features
 
-- Import several Kobo books as EPUB in one go.
+- Import Kobo books in batches as **EPUB** or **KEPUB**. KEPUB import is available in the unreleased build.
 - See which books are missing from the current calibre library. Books already in calibre appear in a separate, collapsed list.
 - Save a match when a Kobo title or author is spelled differently in calibre.
 
