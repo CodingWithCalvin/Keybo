@@ -13,7 +13,7 @@ def test_saved_match_in_book_picker(tmp_path):
         import pytest
         pytest.skip('calibre-debug is not installed')
 
-    source = Path(__file__).resolve().parents[1] / 'Obok_plugin'
+    source = Path(__file__).resolve().parents[1] / 'src'
     package = shutil.make_archive(str(tmp_path / 'obok'), 'zip', source)
     env = dict(os.environ, CALIBRE_CONFIG_DIRECTORY=str(tmp_path / 'profile'),
                QT_QPA_PLATFORM='offscreen')

@@ -11,7 +11,7 @@ def test_release_contains_only_obok_plugin_files(tmp_path):
     root = Path(__file__).resolve().parents[1]
     script = tmp_path / 'make_release.py'
     shutil.copyfile(root / script.name, script)
-    source = tmp_path / 'Obok_plugin'
+    source = tmp_path / 'src'
     shutil.copytree(root / source.name, source, ignore=IGNORE_JUNK)
     expected = {path.relative_to(source).as_posix() for path in source.rglob('*') if path.is_file()}
     junk = ('__pycache__/cached.pyc', 'obok/leftover.py.tmp', '.DS_Store')

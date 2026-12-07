@@ -29,7 +29,7 @@ To report a problem, restart calibre in debug mode, reproduce the issue, and clo
 
 ## Development
 
-The installable plugin lives in `Obok_plugin/`, including its Kobo reader code, dialogs, translations, and help. From the repository root, install the test dependencies and run pytest.
+The [src/](src/) directory contains the calibre plugin, including its Kobo reader code, dialogs, translations, and help. From the repository root, install the test dependencies and run pytest.
 
 ```sh
 python -m pip install pytest pycryptodomex
