@@ -14,9 +14,13 @@ from calibre_plugins.keybo import PLUGIN_NAME, PLUGIN_VERSION
 from calibre_plugins.keybo.utilities import debug_print
 
 
+IMPORT_FORMATS = ('EPUB', 'KEPUB')
+
+
 def load_plugin_prefs():
     prefs = JSONConfig('plugins/keybo_prefs')
-    prefs.defaults.update(finding_homes_for_formats='Ask', kobo_serials=[], kobo_directory='')
+    prefs.defaults.update(finding_homes_for_formats='Ask', kobo_serials=[], kobo_directory='',
+                          import_format='EPUB')
     if not os.path.exists(prefs.file_path):
         previous = JSONConfig('plugins/obok_dedrm_prefs')
         with prefs:
@@ -46,7 +50,7 @@ class ConfigWidget(QWidget):
         self.tmpserials = list(plugin_prefs['kobo_serials'])
         self.kobodirectory = plugin_prefs['kobo_directory']
 
-        combo_label = QLabel(_('When should Keybo try to insert EPUBs into existing calibre entries?'), self)
+        combo_label = QLabel(_('When should Keybo add a missing format to an existing calibre book?'), self)
         layout.addWidget(combo_label)
         self.find_homes = QComboBox()
         self.find_homes.setToolTip(_('<p>Default behavior when duplicates are detected. None of the choices will cause calibre ebooks to be overwritten'))

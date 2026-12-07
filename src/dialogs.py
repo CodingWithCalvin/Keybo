@@ -12,12 +12,12 @@ import os
 import time
 
 try:
-    from PyQt5.Qt import (Qt, QVBoxLayout, QLabel, QApplication,
+    from PyQt5.Qt import (Qt, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QApplication,
                           QDialogButtonBox, QTextBrowser, QProgressDialog,
                           QTimer, QSize, QDialog, QIcon, QTableWidget, QTableWidgetItem,
                           QContextMenuEvent, QMenu, QToolButton, pyqtSignal)
 except ImportError:
-    from PyQt4.Qt import (Qt, QVBoxLayout, QLabel, QApplication,
+    from PyQt4.Qt import (Qt, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QApplication,
                           QDialogButtonBox, QTextBrowser, QProgressDialog,
                           QTimer, QSize, QDialog, QIcon, QTableWidget, QTableWidgetItem,
                           QContextMenuEvent, QMenu, QToolButton, pyqtSignal)
@@ -29,6 +29,7 @@ except ImportError:
 
 from calibre.gui2 import gprefs, warning_dialog, error_dialog
 from calibre.gui2.dialogs.message_box import MessageBox
+from calibre_plugins.keybo.config import IMPORT_FORMATS, plugin_prefs
 from calibre_plugins.keybo.library_matches import saved_matches, save_match
 from calibre_plugins.keybo.match_dialog import MatchLibraryDialog
 
@@ -49,18 +50,18 @@ class SelectionDialog(SizePersistedDialog):
     '''
     Dialog to select the kobo books to decrypt
     '''
-    def __init__(self, gui, interface_action, books, library_status):
+    def __init__(self, gui, interface_action, source, load_source, available_sources):
         '''
         :param gui: Parent gui
         :param interface_action: InterfaceActionObject (InterfacePluginAction class from action.py)
-        :param books: list of Kobo book
-        :param library_status: maps Kobo volume IDs to True, False, or None (unknown)
+        :param source: initial catalogue ('usb', 'desktop', or 'both')
+        :param load_source: returns the source's books, their library status, and a message
+        :param available_sources: individual source IDs found when opening the dialog
         '''
         
         self.gui = gui
         self.interface_action = interface_action
-        self.library_status = library_status
-        self.saved_matches = saved_matches(interface_action.db, books)
+        self.load_source = load_source
 
         SizePersistedDialog.__init__(self, gui, PLUGIN_NAME + 'plugin:selections dialog')
         self.setWindowTitle(_(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
@@ -78,6 +79,32 @@ class SelectionDialog(SizePersistedDialog):
         title_layout.addWidget(help_label)
         title_layout.setAlignment(Qt.AlignTop)
 
+        source_layout = QHBoxLayout()
+        source_label = QLabel(_('&Source'), self)
+        self.source_combo = QComboBox(self)
+        self.source_combo.addItem(_('Connected Device'), 'usb')
+        self.source_combo.addItem(_('Kobo Desktop'), 'desktop')
+        self.source_combo.addItem(_('Both'), 'both')
+        self.source_combo.setCurrentIndex(self.source_combo.findData(source))
+        source_label.setBuddy(self.source_combo)
+        source_layout.addWidget(source_label)
+        source_layout.addWidget(self.source_combo)
+        format_label = QLabel(_('Import &as'), self)
+        self.format_combo = QComboBox(self)
+        self.format_combo.addItems(IMPORT_FORMATS)
+        previous_format = plugin_prefs['import_format']
+        if previous_format in IMPORT_FORMATS:
+            self.format_combo.setCurrentText(previous_format)
+        format_label.setBuddy(self.format_combo)
+        source_layout.addWidget(format_label)
+        source_layout.addWidget(self.format_combo)
+        source_layout.addStretch()
+        layout.addLayout(source_layout)
+
+        self.source_message = QLabel(self)
+        self.source_message.setTextFormat(Qt.PlainText)
+        self.source_message.setWordWrap(True)
+        layout.addWidget(self.source_message)
         layout.addSpacing(5)
         self.unmatched_label = QLabel(self)
         self.unmatched_table = BookListTableWidget(self)
@@ -114,12 +141,50 @@ class SelectionDialog(SizePersistedDialog):
         layout.addWidget(selection_box)
 
         button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        button_box.button(QDialogButtonBox.Ok).setText(_("Import selected"))
+        self.import_button = button_box.button(QDialogButtonBox.Ok)
+        self.import_button.setText(_("Import selected"))
         button_box.button(QDialogButtonBox.Cancel).setText(_("Close"))
         button_box.accepted.connect(self._ok_clicked)
         button_box.rejected.connect(self.reject)
         layout.addWidget(button_box)
 
+        for table in (self.unmatched_table, self.matched_table):
+            table.itemSelectionChanged.connect(self._update_import_button)
+        self.set_available_sources(available_sources)
+        if self.unmatched_table.rowCount():
+            self.unmatched_table.selectRow(0)
+        self.source_combo.currentIndexChanged.connect(self._source_changed)
+        self.resize_dialog()
+
+    def set_available_sources(self, available_sources):
+        combo = self.source_combo
+        enabled = set(available_sources)
+        if enabled:
+            enabled.add('both')
+        selected = combo.currentData()
+        if selected not in enabled:
+            selected = next((source for source in ('usb', 'desktop') if source in enabled), None)
+        # Update the model and selection together, then reload the active catalogue once.
+        blocked = combo.blockSignals(True)
+        try:
+            for index in range(combo.count()):
+                combo.model().item(index).setEnabled(combo.itemData(index) in enabled)
+            combo.setCurrentIndex(combo.findData(selected) if selected else -1)
+        finally:
+            combo.blockSignals(blocked)
+        self._source_changed(combo.currentIndex())
+
+    def _source_changed(self, index):
+        if index < 0:
+            books, library_status = [], {}
+            message = _('Connect a Kobo eReader or set up Kobo Desktop to show books.')
+        else:
+            books, library_status, message = self.load_source(self.source_combo.itemData(index))
+        self.library_status = library_status
+        self.saved_matches = saved_matches(self.interface_action.db, books)
+        self.matched_toggle.setChecked(False)
+        self.unmatched_table.clearSelection()
+        self.matched_table.clearSelection()
         unmatched, matched = [], []
         for book in books:
             if self._is_matched(book):
@@ -129,9 +194,12 @@ class SelectionDialog(SizePersistedDialog):
         self.unmatched_table.populate_table(unmatched, library_status, self.saved_matches)
         self.matched_table.populate_table(matched, library_status, self.saved_matches)
         self._update_section_counts()
-        if unmatched:
-            self.unmatched_table.selectRow(0)
-        self.resize_dialog()
+        self.source_message.setText(message or ('' if books else _('No books found in this source.')))
+        self.source_message.setVisible(bool(self.source_message.text()))
+        self._update_import_button()
+
+    def _update_import_button(self):
+        self.import_button.setEnabled(any(table.selectionModel().hasSelection() for table in self._visible_tables()))
 
     def _is_matched(self, book):
         return book.volumeid in self.saved_matches or self.library_status[book.volumeid] is True
@@ -199,10 +267,15 @@ class SelectionDialog(SizePersistedDialog):
         Build an index of the selected titles
         '''
         if any(table.selectionModel().hasSelection() for table in self._visible_tables()):
+            plugin_prefs['import_format'] = self.import_format
             self.accept()
         else:
             msg = 'You must make a selection!'
             showErrorDlg(msg, self)
+
+    @property
+    def import_format(self):
+        return self.format_combo.currentText()
 
     def getBooks(self):
         '''
@@ -400,16 +473,15 @@ class DecryptAddProgressDialog(QProgressDialog):
         self.hide()
         self.gui = None
 
-class AddEpubFormatsProgressDialog(QProgressDialog):
+class AddBookFormatsProgressDialog(QProgressDialog):
     '''
-    Use the QTimer singleShot method to dole out epub formats one at
-    a time to the indicated callback function from action.py
+    Add book formats one at a time while keeping the progress dialog responsive.
     '''
     def __init__(self, gui, entries, callback_fn, status_msg_type='formats', action_type=('Adding','Added')):
         '''
         :param gui: Parent gui
-        :param entries: List of 3-tuples  [(target calibre id, calibre metadata object, path to epub file)]
-        :param callback_fn: the function from action.py that will do the heavy lifting (process_epub_formats)
+        :param entries: List of (calibre book ID, metadata, format file path) tuples
+        :param callback_fn: adds the format to the specified calibre book
         :param status_msg_type: string to indicate what the ProgressDialog is operating on (cosmetic only)
         :param action_type: 2-tuple of strings indicating what the ProgressDialog is doing to param status_msg_type (cosmetic only)
         '''
@@ -430,19 +502,14 @@ class AddEpubFormatsProgressDialog(QProgressDialog):
             return self.do_close()
         if self.i >= self.total_count:
             return self.do_close()
-        epub_format = self.entries[self.i]
+        book_id, mi, path = self.entries[self.i]
         self.i += 1
 
-        # assign the elements of the 3-tuple details to legible variables
-        book_id, mi, path = epub_format[0], epub_format[1], epub_format[2]
-        
         # Get the title and build the caption and label text from the string parameters provided
         dtitle = mi.title
         self.setWindowTitle('{0} {1} {2}  ({3} {4} failures)...'.format(self.action_type[0], self.total_count,
                                                                 self.status_msg_type, len(self.failures), self.action_type[1]))
         self.setLabelText('{0}: {1}'.format(self.action_type[0], dtitle))
-        # Send the necessary elements to the process_epub_formats callback function (action.py)
-        # and record the results
         if self.callback_fn(book_id, mi, path):
             self.successes.append((book_id, mi, path))
         else:

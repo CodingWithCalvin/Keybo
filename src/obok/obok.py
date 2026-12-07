@@ -202,14 +202,6 @@ def unpad(data, padding=16):
     return data[:-pad_len]
 
 
-can_parse_xml = True
-try:
-  from xml.etree import ElementTree as ET
-  # print "using xml.etree for xml parsing"
-except ImportError:
-  can_parse_xml = False
-  # print "Cannot find xml.etree, disabling extraction of serial numbers"
-
 # List of all known hash keys
 KOBO_HASH_KEYS = ['88b3a2e13', 'XzUhGYdFp', 'NoCanLook','QJhwzAtXL']
 
@@ -323,6 +315,55 @@ def cached_kobodir_linux():
     return found
 
 
+def read_device_serial(device_path):
+    """Use the Adobe device description when available, then the Kobo version file."""
+    try:
+        device = ET.parse(os.path.join(device_path, '.adobe-digital-editions', 'device.xml'))
+        for node in device.iter():
+            if node.tag.rsplit('}', 1)[-1] == 'deviceSerial' and (node.text or '').strip():
+                return node.text.strip()
+    except (OSError, ET.ParseError):
+        pass
+
+    try:
+        with open(os.path.join(device_path, '.kobo', 'version'), encoding='utf-8-sig') as version:
+            serial, separator, _ = version.readline(4096).partition(',')
+            if separator and serial.strip():
+                return serial.strip()
+    except (OSError, UnicodeError):
+        pass
+    return None
+
+
+def desktop_library_dir(configured_dir=''):
+    directory = configured_dir
+    if not directory:
+        if sys.platform.startswith('win'):
+            local = os.environ.get('LOCALAPPDATA') or os.path.expanduser('~/Local Settings/Application Data')
+            directory = os.path.join(local, 'Kobo', 'Kobo Desktop Edition')
+        elif sys.platform == 'darwin':
+            directory = os.path.expanduser('~/Library/Application Support/Kobo/Kobo Desktop Edition')
+        elif sys.platform.startswith('linux'):
+            directory = cached_kobodir_linux()
+    if directory and os.path.isfile(os.path.join(directory, 'Kobo.sqlite')):
+        return directory
+    return ''
+
+
+def merge_source_books(catalogs):
+    """Keep one copy per volume, preferring a downloaded file and then source order."""
+    books = {}
+    library_by_volume = {}
+    for library, catalog in catalogs:
+        for book in catalog:
+            previous = books.get(book.volumeid)
+            if previous is not None and (os.path.isfile(previous.filename) or not os.path.isfile(book.filename)):
+                continue
+            books[book.volumeid] = book
+            library_by_volume[book.volumeid] = library
+    return sorted(books.values(), key=lambda book: book.title or ''), library_by_volume
+
+
 class KoboLibrary(object):
     """The Kobo library.
 
@@ -330,92 +371,30 @@ class KoboLibrary(object):
     written by the Kobo Desktop Edition application, including the list
     of books, their titles, and the user's encryption key(s)."""
 
-    def __init__ (self, serials = None, device_path = None, desktopkobodir = u""):
+    def __init__(self, serials=None, device_path=None, desktopkobodir=u"", source='auto'):
         print(__about__)
+        if source not in ('auto', 'usb', 'desktop'):
+            raise ValueError('Unknown Kobo library source: {!r}'.format(source))
         # copy: device serials found below are appended and must not leak into the caller's list
         serials = list(serials) if serials else []
         self.kobodir = u""
         kobodb = u""
 
-        # Order of checks
-        # 1. first check if a device_path has been passed in, and whether
-        #    we can find the sqlite db in the respective place
-        # 2. if 1., and we got some serials passed in (from saved
-        #    settings in calibre), just use it
-        # 3. if 1. worked, but we didn't get serials, try to parse them
-        #    from the device, if this didn't work, unset everything
-        # 4. if by now we don't have kobodir set, give up on device and
-        #    try to use the Desktop app.
+        if device_path and source != 'desktop':
+            reader_dir = os.path.join(device_path, '.kobo')
+            kobodb = os.path.join(reader_dir, 'KoboReader.sqlite')
+            if os.path.isfile(kobodb):
+                if not serials:
+                    serial = read_device_serial(device_path)
+                    if serial:
+                        serials.append(serial)
+                # An explicitly selected reader can still be browsed without a serial.
+                if serials or source == 'usb':
+                    self.kobodir = reader_dir
 
-        # step 1. check whether this looks like a real device
-        if (device_path):
-            # we got a device path
-            self.kobodir = os.path.join(device_path, ".kobo")
-            # devices use KoboReader.sqlite
-            kobodb  = os.path.join(self.kobodir, "KoboReader.sqlite")
-            if (not(os.path.isfile(kobodb))):
-                # device path seems to be wrong, unset it
-                device_path = u""
-                self.kobodir = u""
-                kobodb  = u""
-
-        if (self.kobodir):
-            # step 3. we found a device but didn't get serials, try to get them
-            if (len(serials) == 0):
-                # we got a device path but no saved serial
-                # try to get the serial from the device
-                # print "get_device_settings - device_path = {0}".format(device_path)
-                # get serial from device_path/.adobe-digital-editions/device.xml
-                if can_parse_xml:
-                    devicexml = os.path.join(device_path, '.adobe-digital-editions', 'device.xml')
-                    # print "trying to load {0}".format(devicexml)
-                    if (os.path.exists(devicexml)):
-                        # print "trying to parse {0}".format(devicexml)
-                        xmltree = ET.parse(devicexml)
-                        for node in xmltree.iter():
-                            if "deviceSerial" in node.tag:
-                                serial = node.text
-                                # print "found serial {0}".format(serial)
-                                serials.append(serial)
-                                break
-                    else:
-                        # print "cannot get serials from device."
-                        device_path = u""
-                        self.kobodir = u""
-                        kobodb  = u""
-
-        if (self.kobodir == u""):
-            # step 4. we haven't found a device with serials, so try desktop apps
-            if desktopkobodir != u'':
-                self.kobodir = desktopkobodir
-
-            if (self.kobodir == u""):
-                if sys.platform.startswith('win'):
-                    if sys.getwindowsversion().major > 5:
-                        if 'LOCALAPPDATA' in os.environ:
-                            self.kobodir = os.environ['LOCALAPPDATA']
-                    if (self.kobodir == u""):
-                        if 'USERPROFILE' in os.environ:
-                            self.kobodir = os.path.join(os.environ['USERPROFILE'], "Local Settings", "Application Data")
-                    self.kobodir = os.path.join(self.kobodir, "Kobo", "Kobo Desktop Edition")
-                elif sys.platform.startswith('darwin'):
-                    self.kobodir = os.path.join(os.environ['HOME'], "Library", "Application Support", "Kobo", "Kobo Desktop Edition")
-                elif sys.platform.startswith('linux'):
-                    found = cached_kobodir_linux()
-                    if found is None:
-                        print("Kobo.sqlite not found under {0}. If Kobo Desktop is installed elsewhere, "
-                              "set the Kobo directory in the {1} plugin settings.".format(
-                              ", ".join(KOBODIR_LINUX_ROOTS), PLUGIN_NAME))
-                    else:
-                        self.kobodir = found
-
-            # desktop versions use Kobo.sqlite
+        if not self.kobodir and source != 'usb':
+            self.kobodir = desktop_library_dir(desktopkobodir)
             kobodb = os.path.join(self.kobodir, "Kobo.sqlite")
-            # check for existence of file
-            if (not(os.path.isfile(kobodb))):
-                # give up here, we haven't found anything useful
-                self.kobodir = u""
-                kobodb  = u""
 
         if (self.kobodir != u""):
             self.bookdir = os.path.join(self.kobodir, "kepub")
@@ -474,9 +453,13 @@ class KoboLibrary(object):
             self._books.append(KoboBook(row[0], row[1], self.__bookfile(row[0]), 'kepub', self.__cursor, author=row[2], series=row[3]))
             self._volumeID.append(row[0])
         """Drm-free"""
-        for f in os.listdir(self.bookdir):
+        try:
+            downloaded = os.listdir(self.bookdir)
+        except FileNotFoundError:
+            downloaded = []
+        for f in downloaded:
             if(f not in self._volumeID):
-                row = self.__cursor.execute("SELECT Title, Attribution, Series FROM content WHERE ContentID = '" + f + "'").fetchone()
+                row = self.__cursor.execute("SELECT Title, Attribution, Series FROM content WHERE ContentID = ?", (f,)).fetchone()
                 if row is not None:
                     fTitle = row[0]
                     self._books.append(KoboBook(f, fTitle, self.__bookfile(f), 'drm-free', self.__cursor, author=row[1], series=row[2]))

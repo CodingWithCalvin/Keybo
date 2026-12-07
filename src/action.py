@@ -8,6 +8,9 @@ __docformat__ = 'restructuredtext en'
 
 import os, traceback, zipfile
 import binascii
+import shutil
+import sqlite3
+from contextlib import ExitStack
 from functools import partial
 
 try:
@@ -18,23 +21,23 @@ except ImportError:
 from calibre.gui2 import open_url, question_dialog
 from calibre.gui2.actions import InterfaceAction
 from calibre.utils.config import config_dir
-from calibre.ptempfile import (PersistentTemporaryDirectory,
-                               PersistentTemporaryFile, remove_dir)
+from calibre.ptempfile import TemporaryDirectory, PersistentTemporaryFile
 
 from calibre.ebooks.metadata import string_to_authors
 from calibre.ebooks.metadata.book.base import Metadata
 from calibre.ebooks.metadata.meta import get_metadata
 
 from calibre_plugins.keybo.dialogs import (SelectionDialog, DecryptAddProgressDialog,
-                                          AddEpubFormatsProgressDialog, ResultsSummaryDialog)
+                                          AddBookFormatsProgressDialog, ResultsSummaryDialog)
 from calibre_plugins.keybo.config import plugin_prefs as cfg
 from calibre_plugins.keybo import PLUGIN_NAME, PLUGIN_VERSION, PLUGIN_DESCRIPTION, HELPFILE_NAME
 from calibre_plugins.keybo.utilities import (
-                            get_icon, set_plugin_icon_resources, showErrorDlg, format_plural,
+                            get_icon, set_plugin_icon_resources, showErrorDlg,
                             debug_print
                             )
 
-from calibre_plugins.keybo.obok.obok import KoboLibrary
+from calibre_plugins.keybo.obok.desktop import desktop_app_installed
+from calibre_plugins.keybo.obok.obok import KoboLibrary, desktop_library_dir, merge_source_books
 from calibre_plugins.keybo.obok.legacy_obok import legacy_obok
 
 PLUGIN_ICONS = ['images/keybo.png']
@@ -97,92 +100,130 @@ class InterfacePluginAction(InterfaceAction):
         self.formats_to_add = []
         self.add_books_cancelled = False
         self.decryption_errors = []
-        self.userkeys = []
         self.duplicate_book_list = []
         self.no_home_for_book = []
         self.ids_of_new_books = []
         self.successful_format_adds =[]
         self.add_formats_cancelled = False
-        self.tdir = PersistentTemporaryDirectory('_keybo', prefix='')
         self.db = self.gui.current_db.new_api
         self.current_idx = self.gui.library_view.currentIndex()
 
         print ('Running {}'.format(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
-        #
-        # search for connected device in case serials are saved
-        tmpserials = cfg['kobo_serials']
-        device_path = None
-        try:
-            device = self.parent().device_manager.connected_device
-            if (device):
-                device_path = device._main_prefix
-                debug_print("get_device_settings - device_path=", device_path)
-            else:
-                debug_print("didn't find device")
-        except:
-            debug_print("Exception getting device path. Probably not an E-Ink Kobo device")
-
-        # Get the Kobo Library object (obok v3.01)
-        self.library = KoboLibrary(tmpserials, device_path, cfg['kobo_directory'])
-        debug_print ("got kobodir %s" % self.library.kobodir)
-        if (self.library.kobodir == ''):
-            # linux and no device connected, but could be extended
-            # to the case where on Windows/Mac the prog is not installed
-            msg = _('<p>Could not find Kobo Library\n<p>Windows/Mac: do you have Kobo Desktop installed?\n<p>Windows/Mac/Linux: In case you have an Kobo eInk device, connect the device.')
-            showErrorDlg(msg, None)
+        paths = self._available_sources()
+        if not paths:
+            showErrorDlg(_('<p>No Kobo book source is available.</p>'
+                           '<p><b>Connected Device:</b> Connect your Kobo by USB, tap Connect on the reader, '
+                           'and wait for calibre to recognize it.</p>'
+                           '<p><b>Kobo Desktop:</b> Install the app and sync your library. '
+                           'If you use a custom library folder, select it in Keybo’s settings.</p>'), self.gui)
             return
 
+        with ExitStack() as cleanup:
+            libraries = {}
+            library_by_volume = {}
+            load_source = partial(self._load_source, paths=paths, libraries=libraries,
+                                  library_by_volume=library_by_volume, cleanup=cleanup)
+            initial = 'usb' if 'usb' in paths else 'desktop'
+            dlg = SelectionDialog(self.gui, self, initial, load_source, paths)
 
-        # Get a list of Kobo titles
-        books = self.build_book_list()
-        if len(books) < 1:
-            msg = _('<p>No books found in Kobo Library\nAre you sure it\'s installed/configured/synchronized?')
-            showErrorDlg(msg, None)
-            return
+            def device_changed(*args):
+                current = self._available_sources()
+                if current != paths:
+                    cleanup.close()
+                    libraries.clear()
+                    library_by_volume.clear()
+                    paths.clear()
+                    paths.update(current)
+                    dlg.set_available_sources(paths)
 
-        # Check to see if a key can be retrieved using the legacy obok method.
-        legacy_key = legacy_obok().get_legacy_cookie_id
-        if legacy_key is not None:
-            print (_('Legacy key found: '), bhex(legacy_key))
-            self.userkeys.append(legacy_key)
-        # Add userkeys found through the normal obok method to the list to try.
-        try:
-            candidate_keys = self.library.userkeys
-        except:
-            print (_('Could not retrieve keys from the Kobo library.'))
-            traceback.print_exc()
-        else:
-            if len(candidate_keys):
-                self.userkeys.extend(candidate_keys)
-                print (_('Found {0} possible keys to try.').format(len(self.userkeys)))
-        if not len(self.userkeys):
-            msg = _('<p>No userkeys found to decrypt books with. No point in proceeding.')
-            showErrorDlg(msg, None)
-            return
-
-        # Launch the Dialog so the user can select titles.
-        dlg = SelectionDialog(self.gui, self, books, self.get_library_status(books))
-        if dlg.exec_():
-            books_to_import = dlg.getBooks()
-            self.count = len(books_to_import)
-            debug_print("InterfacePluginAction::launch_keybo - number of books to decrypt: %d" % self.count)
-            # Feed the titles, the callback function (self.get_decrypted_kobo_books)
-            # and the Kobo library object to the ProgressDialog dispatcher.
-            d = DecryptAddProgressDialog(self.gui, books_to_import, self.get_decrypted_kobo_books, self.library, 'kobo',
-                               status_msg_type='Kobo books', action_type=('Decrypting', 'Decryption'))
-            # Canceled the decryption process; clean up and exit.
-            if d.wasCanceled():
-                print (_('{} - Decryption canceled by user.').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
-                self.library.close()
-                remove_dir(self.tdir)
+            with ExitStack() as connections:
+                signals = self.gui.device_signals
+                for signal in (signals.device_connection_changed, signals.device_metadata_available):
+                    signal.connect(device_changed)
+                    connections.callback(signal.disconnect, device_changed)
+                if not dlg.exec_():
+                    return
+            books = dlg.getBooks()
+            if not books:
                 return
-        else:
-            # Canceled the selection process; clean up and exit.
-            self.library.close()
-            remove_dir(self.tdir)
+            self.import_format = dlg.import_format
+            keys_by_volume = self._selected_book_keys(books, library_by_volume)
+            if all(book.has_drm for book in books) and not any(keys_by_volume.values()):
+                showErrorDlg(_('No keys were found for the selected books.'), self.gui)
+                return
+            with TemporaryDirectory(suffix='_keybo') as self.tdir:
+                self._import_selected(books, keys_by_volume)
+
+    def _available_sources(self):
+        paths = {}
+        device = self.gui.device_manager.connected_device
+        mount = getattr(device, '_main_prefix', None)
+        if mount and os.path.isfile(os.path.join(mount, '.kobo', 'KoboReader.sqlite')):
+            paths['usb'] = mount
+        directory = desktop_library_dir(cfg['kobo_directory'])
+        if directory and desktop_app_installed(directory):
+            paths['desktop'] = directory
+        return paths
+
+    def _load_source(self, source, *, paths, libraries, library_by_volume, cleanup):
+        active = []
+        messages = []
+        for name in (('usb', 'desktop') if source == 'both' else (source,)):
+            label = _('Connected Device') if name == 'usb' else _('Kobo Desktop')
+            if name not in paths:
+                messages.append(_('{} is unavailable.').format(label))
+                continue
+            try:
+                if name not in libraries:
+                    library = KoboLibrary(cfg['kobo_serials'], device_path=paths.get('usb'),
+                                          desktopkobodir=paths.get('desktop'), source=name)
+                    if not library.kobodir:
+                        messages.append(_('{} is unavailable.').format(label))
+                        continue
+                    # Read each catalog separately so a damaged one cannot hide the other.
+                    try:
+                        catalog = library.books
+                    except Exception:
+                        library.close()
+                        raise
+                    cleanup.callback(library.close)
+                    libraries[name] = (library, catalog)
+                active.append(libraries[name])
+            except (OSError, sqlite3.Error) as err:
+                messages.append(_('Could not read {0}: {1}').format(label, err))
+
+        books, owners = merge_source_books(active)
+        library_by_volume.clear()
+        library_by_volume.update(owners)
+        return books, self.get_library_status(books), '\n'.join(messages)
+
+    def _selected_book_keys(self, books, library_by_volume):
+        # Look up keys only when importing, using each book's selected source.
+        books = [book for book in books if book.has_drm]
+        if not books:
+            return {}
+        legacy_key = legacy_obok().get_legacy_cookie_id
+        keys_by_library = {}
+        for book in books:
+            library = library_by_volume[book.volumeid]
+            if library not in keys_by_library:
+                keys = [legacy_key] if legacy_key is not None else []
+                try:
+                    keys.extend(library.userkeys)
+                except Exception:
+                    print(_('Could not retrieve keys from the Kobo library.'))
+                    traceback.print_exc()
+                keys_by_library[library] = keys
+        return {book.volumeid: keys_by_library[library_by_volume[book.volumeid]] for book in books}
+
+    def _import_selected(self, books, keys_by_volume):
+        self.count = len(books)
+        callback = partial(self.get_decrypted_kobo_books, keys_by_volume=keys_by_volume)
+        d = DecryptAddProgressDialog(self.gui, books, callback, self.db, 'kobo',
+                                     status_msg_type='Kobo books', action_type=('Decrypting', 'Decryption'))
+        if d.wasCanceled():
+            print(_('{} - Decryption canceled by user.').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
             return
-        # Close Kobo Library object
-        self.library.close()
 
         # If we have decrypted books to work with, feed the list of decrypted books details
         # and the callback function (self.add_new_books) to the ProgressDialog dispatcher.
@@ -196,26 +237,22 @@ class InterfacePluginAction(InterfaceAction):
                 self.add_books_cancelled = True
                 print (_('{} - wrapping up results.').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
                 self.wrap_up_results()
-                remove_dir(self.tdir)
                 return
         # If books couldn't be added because of duplicate entries in calibre, ask
         # if we should try to add the decrypted epubs to existing calibre library entries.
         if len(self.duplicate_book_list):
             if cfg['finding_homes_for_formats'] == 'Always':
-                self.process_epub_formats()
+                self.process_book_formats()
             elif cfg['finding_homes_for_formats'] == 'Never':
                 self.no_home_for_book.extend([entry[0] for entry in self.duplicate_book_list])
             else:
-                if self.ask_about_inserting_epubs():
-                    # Find homes for the epub decrypted formats in existing calibre library entries.
-                    self.process_epub_formats()
+                if self.ask_about_inserting_formats():
+                    self.process_book_formats()
                 else:
-                    print (_('{} - User opted not to try to insert EPUB formats').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
                     self.no_home_for_book.extend([entry[0] for entry in self.duplicate_book_list])
 
         print (_('{} - wrapping up results.').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
         self.wrap_up_results()
-        remove_dir(self.tdir)
         return
 
     def show_help(self):
@@ -233,12 +270,6 @@ class InterfacePluginAction(InterfaceAction):
         url = 'file:///' + get_help_file_resource()
         open_url(QUrl(url))
 
-    def build_book_list(self):
-        '''
-        Connect to Kobo db and get titles.
-        '''
-        return self.library.books
-
     def get_library_status(self, books):
         """Match the Kobo catalogue against the currently open calibre library."""
         if hasattr(self.db, 'data_for_find_identical_books'):
@@ -249,24 +280,32 @@ class InterfacePluginAction(InterfaceAction):
 
         return {book.volumeid: matches_kobo_metadata(book, find_matches) for book in books}
 
-    def get_decrypted_kobo_books(self, book):
+    def get_decrypted_kobo_books(self, book, keys_by_volume):
         '''
         This method is a call-back function used by DecryptAddProgressDialog in dialogs.py to decrypt Kobo books
 
         :param book: A KoboBook object that is to be decrypted.
         '''
-        print (_('{0} - Decrypting {1}').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION, book.title))
-        decrypted = self.decryptBook(book)
-        if decrypted['success']:
-            # Build a list of calibre "book maps" for calibre's add_book function.
-            mi = get_metadata(decrypted['fileobj'], 'epub')
-            bookmap = {'EPUB':decrypted['fileobj'].name}
-            self.books_to_add.append((mi, bookmap))
-        else:
-            # Book is probably still encrypted.
-            print (_('{0} - Couldn\'t decrypt {1}').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION, book.title))
-            self.decryption_errors.append((book.title, _('decryption errors')))
+        try:
+            if book.has_drm:
+                decrypted = self.decryptBook(book, keys_by_volume[book.volumeid])
+                if not decrypted['success']:
+                    self.decryption_errors.append((book.title, _('decryption errors')))
+                    return False
+                path = decrypted['fileobj'].name
+                decrypted['fileobj'].close()
+            else:
+                with open(book.filename, 'rb') as original, PersistentTemporaryFile(
+                        '.' + self.import_format.lower(), dir=self.tdir) as output:
+                    shutil.copyfileobj(original, output)
+                    path = output.name
+            # EPUB and KEPUB share the same package metadata.
+            with open(path, 'rb') as stream:
+                mi = get_metadata(stream, 'epub')
+        except OSError as err:
+            self.decryption_errors.append((book.title, str(err)))
             return False
+        self.books_to_add.append((mi, {self.import_format: path}))
         return True
 
     def add_new_books(self, books_to_add):
@@ -287,47 +326,30 @@ class InterfacePluginAction(InterfaceAction):
                 self.ids_of_new_books.append((id, books_to_add[0][0]))
         if len(added[1]):
             # Build a list of details about the books that didn't get added because duplicate were detected.
-            for mi, map in added[1]:
+            for mi, formats in added[1]:
                 print (_('{0} - {1} already exists. Will try to add format later.').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION, mi.title))
-                self.duplicate_book_list.append((mi, map['EPUB'], _('duplicate detected')))
+                self.duplicate_book_list.append((mi, formats[self.import_format], _('duplicate detected')))
             return False
         return True
 
-    def add_epub_format(self, book_id, mi, path):
-        '''
-        This method is a call-back function used by AddEpubFormatsProgressDialog in dialogs.py
-
-        :param book_id: calibre ID of the book to add the encrypted epub to.
-        :param mi: calibre metadata object
-        :param path: path to the decrypted epub (temp file)
-        '''
-        if self.db.add_format(book_id, 'EPUB', path, replace=False, run_hooks=False):
+    def add_book_format(self, book_id, mi, path):
+        if self.db.add_format(book_id, self.import_format, path, replace=False, run_hooks=False):
             self.successful_format_adds.append((book_id, mi))
-            print (_('{0} - Successfully added EPUB format to existing {1}').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION, mi.title))
             return True
-        # we really shouldn't get here.
-        print (_('{0} - Error adding EPUB format to existing {1}. This really shouldn\'t happen.').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION, mi.title))
         self.no_home_for_book.append(mi)
         return False
 
-    def process_epub_formats(self):
-        '''
-        Ask the user if they want to try to find homes for those books that already had an entry in calibre
-        '''
+    def process_book_formats(self):
         for book in self.duplicate_book_list:
             mi, tmp_file = book[0], book[1]
             dup_ids = self.db.find_identical_books(mi)
             home_id = self.find_a_home(dup_ids)
             if home_id is not None:
-                # Found an epub-free duplicate to add the epub to.
-                # build a list for the add_epub_format method to use.
                 self.formats_to_add.append((home_id, mi, tmp_file))
             else:
                 self.no_home_for_book.append(mi)
-        # If we found homes for decrypted epubs in existing calibre entries, feed the list of decrypted book
-        # details and the callback function (self.add_epub_format) to the ProgressDialog dispatcher.
         if self.formats_to_add:
-            d = AddEpubFormatsProgressDialog(self.gui, self.formats_to_add, self.add_epub_format)
+            d = AddBookFormatsProgressDialog(self.gui, self.formats_to_add, self.add_book_format)
             if d.wasCanceled():
                 print (_('{} - "Insert formats" canceled by user.').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION))
                 self.add_formats_cancelled = True
@@ -350,40 +372,18 @@ class InterfacePluginAction(InterfaceAction):
         sd.exec_()
         return
 
-    def ask_about_inserting_epubs(self):
-        '''
-        Build question dialog with details about kobo books
-        that couldn't be added to calibre as new books.
-        '''
-        ''' Terisa: Improve the message
-        '''
+    def ask_about_inserting_formats(self):
         caption = PLUGIN_NAME + ' v' + PLUGIN_VERSION
-        plural = format_plural(len(self.ids_of_new_books))
-        det_msg = ''
-        if self.count > 1:
-            msg = _('<p><b>{0}</b> EPUB{2} successfully added to library.<br /><br /><b>{1}</b> ').format(len(self.ids_of_new_books), len(self.duplicate_book_list), plural)
-            msg += _('not added because books with the same title/author were detected.<br /><br />Would you like to try and add the EPUB format{0}').format(plural)
-            msg += _(' to those existing entries?<br /><br />NOTE: no pre-existing EPUBs will be overwritten.')
-            for entry in self.duplicate_book_list:
-                det_msg += _('{0} -- not added because of {1} in your library.\n\n').format(entry[0].title, entry[2])
-        else:
-            msg = _('<p><b>{0}</b> -- not added because of {1} in your library.<br /><br />').format(self.duplicate_book_list[0][0].title, self.duplicate_book_list[0][2])
-            msg += _('Would you like to try and add the EPUB format to an available calibre duplicate?<br /><br />')
-            msg += _('NOTE: no pre-existing EPUB will be overwritten.')
-
-        return question_dialog(self.gui, caption, msg, det_msg)
+        msg = _('Add {0} to matching books in your calibre library? '
+                'Entries that already have {0} will be skipped.').format(self.import_format)
+        titles = '\n'.join(entry[0].title for entry in self.duplicate_book_list)
+        return question_dialog(self.gui, caption, msg, det_msg=titles)
 
     def find_a_home(self, ids):
-        '''
-        Find the ID of the first EPUB-Free duplicate available
-
-        :param ids: List of calibre IDs that might serve as a home.
-        '''
+        """Return a matching library entry that can accept the selected format."""
         for id in ids:
-            # Find the first entry that matches the incoming book that doesn't have an EPUB format.
-            if not self.db.has_format(id, 'EPUB'):
+            if not self.db.has_format(id, self.import_format):
                 return id
-                break
         return None
 
     def refresh_gui_lib(self):
@@ -403,7 +403,7 @@ class InterfacePluginAction(InterfaceAction):
         self.gui.library_view.select_rows(new_entries)
         return
 
-    def decryptBook(self, book):
+    def decryptBook(self, book, userkeys):
         '''
         Decrypt Kobo book
 
@@ -419,10 +419,10 @@ class InterfacePluginAction(InterfaceAction):
             print (_('{0} - File "{1}" not found. Make sure the eBook has been properly downloaded in the Kobo app.').format(PLUGIN_NAME, book.filename))
             return result
         #print ('Kobo library filename: {0}'.format(book.filename))
-        for userkey in self.userkeys:
+        for userkey in userkeys:
             print (_('Trying key: '), bhex(userkey))
             try:
-                fileout = PersistentTemporaryFile('.epub', dir=self.tdir)
+                fileout = PersistentTemporaryFile('.' + self.import_format.lower(), dir=self.tdir)
                 #print ('Temp file: {0}'.format(fileout.name))
                 # modify the output file to be compressed by default
                 zout = zipfile.ZipFile(fileout.name, "w", zipfile.ZIP_DEFLATED)
@@ -499,14 +499,14 @@ class InterfacePluginAction(InterfaceAction):
                     if cancelled_count > 0:
                         log += _('<p><b>Book imports cancelled by user:</b> {}</p>\n').format(cancelled_count)
                     return (msg, log)
-                log += _('<p><b>New EPUB formats inserted in existing calibre books:</b> {0}</p>\n').format(len(self.successful_format_adds))
+                log += _('<p><b>{0} added to existing calibre books:</b> {1}</p>\n').format(self.import_format, len(self.successful_format_adds))
                 if self.successful_format_adds:
                     log += '<ul>\n'
                     for id, mi in self.successful_format_adds:
                         log += '<li>{}</li>\n'.format(mi.title)
                     log += '</ul>\n'
-                log += _('<p><b>EPUB formats NOT inserted into existing calibre books:</b> {}<br />\n').format(len(self.no_home_for_book))
-                log += _('(Either because the user <i>chose</i> not to insert them, or because all duplicates already had an EPUB format)')
+                log += _('<p><b>{0} skipped for existing calibre books:</b> {1}<br />\n').format(self.import_format, len(self.no_home_for_book))
+                log += _('You skipped these books or their matching entries already had the selected format.')
                 if self.no_home_for_book:
                     log += '<ul>\n'
                     for mi in self.no_home_for_book:
@@ -533,7 +533,7 @@ class InterfacePluginAction(InterfaceAction):
                 if self.decryption_errors:
                     reason = _('it couldn\'t be decrypted.')
                 elif self.no_home_for_book:
-                    reason = _('user CHOSE not to insert the new EPUB format, or all existing calibre entries HAD an EPUB format already.')
+                    reason = _('you skipped this book or its matching entries already had {0}.').format(self.import_format)
                 else:
                     reason = _('of unknown reasons. Gosh I\'m embarrassed!')
                 msg = _('<p>{0} not added because {1}').format(title, reason)

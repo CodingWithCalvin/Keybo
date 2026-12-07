@@ -71,6 +71,9 @@ def check_book_picker(package, library):
     with ZipFile(package) as archive:
         set_plugin_icon_resources('Keybo', {'images/keybo.png': archive.read('images/keybo.png')})
 
+    check_no_source_action()
+    check_source_import_routing()
+
     def kobo_book(volumeid, title):
         return SimpleNamespace(volumeid=volumeid, title=title, author='Kobo author',
                                filename=None, series=None, series_index=None, has_drm=False)
@@ -111,6 +114,7 @@ def check_book_picker(package, library):
         all_books = [linked, missing, shared, unknown]
         action = SimpleNamespace(db=api)
         check_grouped_picker(app, action, all_books, check_status(action, all_books), target, other_target)
+        check_source_picker(app, action, linked, missing, kobo_book('missing', 'Desktop edition'))
 
         save_match(api, linked.volumeid, other_target)
         assert saved_matches(api, books) == {linked.volumeid: other_target}
@@ -125,6 +129,176 @@ def check_book_picker(package, library):
         save_match(api, linked.volumeid, other_target)
         api.remove_books({other_target})
         assert saved_matches(api, books) == {}
+        check_import_formats(api, Path(package).parent)
+
+
+def check_no_source_action():
+    from unittest.mock import Mock, patch
+    from calibre_plugins.keybo import action
+
+    state = Mock()
+    state.gui.device_manager.connected_device = None
+    state._available_sources = lambda: action.InterfacePluginAction._available_sources(state)
+    with patch.object(action, 'desktop_library_dir', return_value='/orphaned/catalog'), \
+            patch.object(action, 'desktop_app_installed', return_value=False), \
+            patch.object(action, 'showErrorDlg') as message, patch.object(action, 'SelectionDialog') as picker:
+        action.InterfacePluginAction.launch_keybo(state)
+    picker.assert_not_called()
+    message.assert_called_once()
+    text = message.call_args[0][0]
+    assert 'Connected Device' in text and 'Kobo Desktop' in text
+
+
+def check_source_import_routing():
+    from contextlib import ExitStack
+    from functools import partial
+    from types import SimpleNamespace
+    from unittest.mock import Mock, call, patch
+    from calibre_plugins.keybo import action
+
+    usb_book = SimpleNamespace(volumeid='usb-id', title='USB', filename='', has_drm=True)
+    desktop_book = SimpleNamespace(volumeid='desktop-id', title='Desktop', filename='', has_drm=True)
+    usb = Mock(kobodir='/reader', books=[usb_book], userkeys=[b'usb-test'])
+    desktop = Mock(kobodir='/desktop', books=[desktop_book], userkeys=[b'desktop-test'])
+    paths = {'usb': '/reader', 'desktop': '/desktop'}
+    owners = {}
+    state = Mock()
+    api = action.InterfacePluginAction
+    # Exercise both catalog loading and the real per-book progress callback,
+    # stopping at the reader boundary before any file is opened.
+    state.get_decrypted_kobo_books = partial(api.get_decrypted_kobo_books, state)
+    state.decryptBook.return_value = {'success': False}
+    state.books_to_add = []
+    state.duplicate_book_list = []
+    state.decryption_errors = []
+
+    def dispatch(parent, books, callback, *args, **kwargs):
+        for book in books:
+            callback(book)
+        return SimpleNamespace(wasCanceled=lambda: False)
+
+    with ExitStack() as cleanup, patch.object(action, 'KoboLibrary', side_effect=[usb, desktop]), \
+            patch.object(action, 'legacy_obok', return_value=Mock(get_legacy_cookie_id=None)), \
+            patch.object(action, 'DecryptAddProgressDialog', side_effect=dispatch):
+        books, _, warning = api._load_source(
+            state, 'both', paths=paths, libraries={}, library_by_volume=owners, cleanup=cleanup)
+        assert not warning
+        assert {book.volumeid for book in books} == set(owners) == {'usb-id', 'desktop-id'}
+        keys = api._selected_book_keys(state, books, owners)
+        api._import_selected(state, books, keys)
+    state.decryptBook.assert_has_calls([call(usb_book, [b'usb-test']),
+                                        call(desktop_book, [b'desktop-test'])], any_order=True)
+    assert state.decryptBook.call_count == 2
+    usb.close.assert_called_once()
+    desktop.close.assert_called_once()
+
+
+def write_sample_kepub(path, title, sentence):
+    from zipfile import ZipFile
+
+    chapter = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter one</title></head>'
+        '<body><div id="book-columns"><div id="book-inner"><p>'
+        f'<span class="koboSpan" id="kobo.1.1">{sentence}</span> '
+        '<span class="koboSpan" id="kobo.1.2">Another sentence.</span>'
+        '</p></div></div></body></html>'
+    ).encode()
+    with ZipFile(path, 'w') as archive:
+        archive.writestr('mimetype', b'application/epub+zip')
+        archive.writestr('META-INF/container.xml', (
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+            '<rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/>'
+            '</rootfiles></container>'
+        ))
+        archive.writestr('OEBPS/book.opf', (
+            '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">'
+            '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            f'<dc:title>{title}</dc:title><dc:creator>Example Author</dc:creator>'
+            f'<dc:identifier id="id">urn:keybo:{path.name}</dc:identifier><dc:language>en</dc:language>'
+            '</metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/>'
+            '</manifest><spine><itemref idref="chapter"/></spine></package>'
+        ))
+        archive.writestr('OEBPS/chapter.xhtml', chapter)
+    return chapter
+
+
+def check_import_formats(db, directory):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+    from zipfile import ZipFile
+
+    from qt.core import QWidget
+    from calibre_plugins.keybo import action
+    from calibre_plugins.keybo.obok.obok import KoboBook
+
+    # Let the real action, progress dialogs and library API handle the import.
+    # Supply the picker result directly and suppress the final modal report.
+    gui = QWidget()
+    gui.current_db = SimpleNamespace(new_api=db)
+    gui.library_view = Mock()
+    gui.device_signals = Mock()
+    plugin = action.InterfacePluginAction(gui, '')
+    picker = Mock()
+    picker.exec_.return_value = True
+
+    def run_import(book, fmt):
+        picker.import_format = fmt
+        picker.getBooks.return_value = [book]
+        plugin.launch_keybo()
+        assert not plugin.decryption_errors
+
+    with patch.object(plugin, '_available_sources', return_value={'usb': str(directory)}), \
+            patch.object(action, 'SelectionDialog', return_value=picker), \
+            patch.object(action, 'showErrorDlg', side_effect=AssertionError), \
+            patch.object(action, 'cfg', {'finding_homes_for_formats': 'Always'}), \
+            patch.object(plugin, 'wrap_up_results'):
+        for first, second in [('EPUB', 'KEPUB'), ('KEPUB', 'EPUB')]:
+            title = 'Sample title for ' + first
+            path = directory / ('volume-' + first.lower())
+            chapter = write_sample_kepub(path, title, 'A sentence on the Kobo.')
+            book = KoboBook(path.name, title, str(path), 'drm-free', None, author='Example Author')
+            run_import(book, first)
+            [(book_id, mi)] = plugin.ids_of_new_books
+            assert set(db.formats(book_id)) == {first}
+            assert db.field_for('title', book_id) == title
+            assert db.field_for('authors', book_id) == ('Example Author',)
+            first_file = db.format(book_id, first)
+
+            with patch.dict(action.cfg, finding_homes_for_formats='Ask'), \
+                    patch.object(action, 'question_dialog', autospec=True, return_value=True) as question:
+                run_import(book, second)
+            question.assert_called_once()
+            assert f'Add {second} ' in question.call_args.args[2]
+            assert question.call_args.kwargs['det_msg'] == title
+            assert not plugin.ids_of_new_books
+            assert [target for target, _ in plugin.successful_format_adds] == [book_id]
+            assert set(db.formats(book_id)) == {first, second}
+            assert db.format(book_id, first) == first_file
+            originals = {fmt: db.format(book_id, fmt) for fmt in (first, second)}
+            for data in originals.values():
+                with ZipFile(BytesIO(data)) as archive:
+                    assert archive.read('OEBPS/chapter.xhtml') == chapter
+
+            write_sample_kepub(path, title, 'This attempted replacement must be skipped.')
+            run_import(book, first)
+            assert not plugin.ids_of_new_books and not plugin.successful_format_adds
+            assert [skipped.title for skipped in plugin.no_home_for_book] == [title]
+            assert db.find_identical_books(mi) == {book_id}
+            assert {fmt: db.format(book_id, fmt) for fmt in originals} == originals
+
+    path = directory / 'synthetic-decrypt-result.epub'
+    write_sample_kepub(path, 'Title from the output archive', 'A synthetic chapter.')
+    protected = KoboBook('protected', 'Catalog title', None, 'kepub', None)
+    plugin.import_format = 'KEPUB'
+    plugin.books_to_add = []
+    with path.open('rb') as stream, patch.object(plugin, 'decryptBook', return_value={
+            'success': True, 'fileobj': stream}) as decrypt:
+        assert plugin.get_decrypted_kobo_books(protected, {protected.volumeid: [b'fixture']})
+    decrypt.assert_called_once_with(protected, [b'fixture'])
+    [(metadata, formats)] = plugin.books_to_add
+    assert metadata.title == 'Title from the output archive'
+    assert formats == {'KEPUB': str(path)}
 
 
 def check_migrated_prefs(previous, previous_bytes):
@@ -154,7 +328,7 @@ def check_grouped_picker(app, action, books, status, target, other_target):
     from calibre_plugins.keybo.dialogs import MatchLibraryDialog, Qt, SelectionDialog
     from calibre_plugins.keybo.library_matches import saved_matches
 
-    dialog = SelectionDialog(None, action, books, status)
+    dialog = SelectionDialog(None, action, 'usb', lambda source: (books, status, ''), {'usb'})
     assert dialog.windowTitle() == 'Keybo v' + PLUGIN_VERSION
     dialog.show()
     app.processEvents()
@@ -207,6 +381,116 @@ def check_grouped_picker(app, action, books, status, target, other_target):
     assert ids(upper).count('missing') == 1 and 'missing' not in ids(lower)
     assert 'missing' not in saved_matches(action.db, books)
     dialog.close()
+
+
+def check_source_picker(app, action, linked, reader_book, desktop_book):
+    from calibre_plugins.keybo.config import load_plugin_prefs, plugin_prefs
+    from calibre_plugins.keybo.dialogs import SelectionDialog
+
+    sources = {
+        'usb': ([linked, reader_book], {linked.volumeid: False, reader_book.volumeid: False}, ''),
+        'desktop': ([], {}, 'Kobo Desktop is unavailable.'),
+    }
+    calls = []
+
+    def load_source(source):
+        calls.append(source)
+        return sources[source]
+
+    def enabled_choices(combo):
+        return {combo.itemData(i) for i in range(combo.count()) if combo.model().item(i).isEnabled()}
+
+    dialog = SelectionDialog(None, action, 'desktop', load_source, {'usb', 'desktop'})
+    dialog.show()
+    app.processEvents()
+    combo = dialog.source_combo
+    assert enabled_choices(combo) == {'usb', 'desktop', 'both'}
+    assert [combo.itemText(i) for i in range(combo.count())] == ['Connected Device', 'Kobo Desktop', 'Both']
+    assert combo.currentText() == 'Kobo Desktop'
+    assert dialog.source_message.isVisible() and dialog.source_message.text() == sources['desktop'][2]
+    assert combo.isEnabled() and not dialog.import_button.isEnabled()
+    assert [dialog.format_combo.itemText(i) for i in range(dialog.format_combo.count())] == ['EPUB', 'KEPUB']
+    assert dialog.import_format == 'EPUB'
+    dialog.format_combo.setCurrentText('KEPUB')
+    assert dialog.import_format == 'KEPUB' and load_plugin_prefs()['import_format'] == 'EPUB'
+
+    combo.setCurrentIndex(combo.findData('usb'))
+    assert combo.currentText() == 'Connected Device'
+    assert not dialog.source_message.isVisible()
+    assert dialog.unmatched_table.rowCount() == 1 and dialog.matched_table.rowCount() == 1
+    dialog.matched_toggle.click()
+    dialog.select_all_button.click()
+    assert {b.volumeid for b in dialog.getBooks()} == {linked.volumeid, reader_book.volumeid}
+
+    sources['desktop'] = ([desktop_book], {desktop_book.volumeid: False}, '')
+    combo.setCurrentIndex(combo.findData('desktop'))
+    assert not dialog.matched_toggle.isChecked() and dialog.matched_table.rowCount() == 0
+    assert dialog.unmatched_table.rowCount() == 1
+    # Desktop and USB have different book objects with the same volume ID.
+    assert dialog.unmatched_table.book_at_row(0) is desktop_book
+    assert dialog.saved_matches == {} and dialog.getBooks() == []
+    assert not dialog.import_button.isEnabled()
+
+    sources['both'] = ([linked, desktop_book], {linked.volumeid: False, desktop_book.volumeid: False}, '')
+    combo.setCurrentIndex(combo.findData('both'))
+    assert combo.currentText() == 'Both' and not dialog.source_message.isVisible()
+    assert dialog.unmatched_table.book_at_row(0) is desktop_book
+    assert dialog.matched_table.book_at_row(0) is linked
+    dialog.matched_toggle.click()
+    dialog.select_all_button.click()
+    assert dialog.getBooks() == [desktop_book, linked]
+
+    sources['usb'] = ([], {}, '')
+    combo.setCurrentIndex(combo.findData('usb'))
+    assert dialog.source_message.isVisible() and dialog.source_message.text()
+    assert dialog.unmatched_table.rowCount() == 0 and dialog.matched_table.rowCount() == 0
+    assert not dialog.import_button.isEnabled()
+    sources['both'] = ([desktop_book], {desktop_book.volumeid: False}, 'No connected Kobo eReader.')
+    combo.setCurrentIndex(combo.findData('both'))
+    assert dialog.source_message.isVisible() and dialog.source_message.text() == sources['both'][2]
+    assert not dialog.matched_toggle.isChecked() and dialog.getBooks() == []
+    dialog.select_all_button.click()
+    assert dialog.getBooks() == [desktop_book] and dialog.import_button.isEnabled()
+    dialog.import_button.click()
+    assert dialog.result() == dialog.Accepted
+    assert dialog.import_format == 'KEPUB' and load_plugin_prefs()['import_format'] == 'KEPUB'
+    assert calls == ['desktop', 'usb', 'desktop', 'both', 'usb', 'both']
+
+    calls.clear()
+    sources['usb'] = ([reader_book], {reader_book.volumeid: False}, '')
+    live = SelectionDialog(None, action, 'usb', load_source, {'usb', 'desktop'})
+    live.show()
+    app.processEvents()
+    assert live.import_format == 'KEPUB'
+    live.format_combo.setCurrentText('EPUB')
+    combo = live.source_combo
+    assert live.getBooks() == [reader_book]
+    live.set_available_sources({'desktop'})
+    assert enabled_choices(combo) == {'desktop', 'both'}
+    assert combo.currentData() == 'desktop' and live.getBooks() == []
+    assert live.unmatched_table.book_at_row(0) is desktop_book
+    combo.setCurrentIndex(combo.findData('both'))
+    live.select_all_button.click()
+    live.set_available_sources({'usb', 'desktop'})
+    assert combo.currentData() == 'both' and live.getBooks() == []
+    assert enabled_choices(combo) == {'usb', 'desktop', 'both'}
+    live.set_available_sources(set())
+    assert not enabled_choices(combo) and combo.currentIndex() == -1
+    assert not live.import_button.isEnabled() and live.source_message.isVisible()
+    assert live.unmatched_table.rowCount() == live.matched_table.rowCount() == 0
+    live.set_available_sources({'usb'})
+    assert enabled_choices(combo) == {'usb', 'both'}
+    assert combo.currentData() == 'usb' and not live.source_message.isVisible()
+    assert live.unmatched_table.book_at_row(0) is reader_book and live.getBooks() == []
+    assert calls == ['usb', 'desktop', 'both', 'both', 'usb']
+    live.close()
+    assert live.result() == live.Rejected and load_plugin_prefs()['import_format'] == 'KEPUB'
+
+    plugin_prefs['import_format'] = 'unsupported'
+    fallback = SelectionDialog(None, action, 'usb', load_source, {'usb'})
+    assert fallback.import_format == 'EPUB'
+    fallback.import_button.click()
+    assert fallback.result() == fallback.Accepted and load_plugin_prefs()['import_format'] == 'EPUB'
 
 
 def check_match_context_menu(app, table, linked):
