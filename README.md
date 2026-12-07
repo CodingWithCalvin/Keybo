@@ -1,63 +1,69 @@
-# Keybo for calibre
+<p align="center">
+  <img src="src/images/keybo.png" alt="Keybo written across the pages of an unlocked book" width="120">
+</p>
 
-<img src="src/images/keybo.png" alt="Keybo on the pages of an unlocked book" width="120">
+<h1 align="center">Keybo for calibre</h1>
 
-Keybo is a calibre plugin that removes DRM from downloaded Kobo ebooks and imports them into your library as EPUBs. It reads books from Kobo Desktop or a connected Kobo eReader. The book picker also shows which titles you already have in calibre.
+<p align="center">
+  <a href="https://github.com/CodingWithCalvin/Keybo/actions/workflows/main.yml"><img src="https://github.com/CodingWithCalvin/Keybo/actions/workflows/main.yml/badge.svg?branch=main&amp;event=push" alt="Test and package status on main"></a>
+  <a href="https://github.com/CodingWithCalvin/Keybo/actions/workflows/release.yml"><img src="https://github.com/CodingWithCalvin/Keybo/actions/workflows/release.yml/badge.svg?event=push" alt="Release workflow status"></a>
+  <a href="https://github.com/CodingWithCalvin/Keybo/releases/latest"><img src="https://img.shields.io/github/v/release/CodingWithCalvin/Keybo?label=latest%20release" alt="Latest Keybo release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="License: GNU GPL v3"></a>
+</p>
 
-## Install
+Keybo removes DRM from downloaded Kobo ebooks and imports them into your calibre library. It works with Kobo eReaders over USB and with Kobo Desktop.
 
-Use **calibre 7.6.0 or later**. For imports from Kobo Desktop on Windows, **4.38.23483** is the known-working version. Compatibility with earlier Desktop versions is unverified. You can also import directly from a connected Kobo eReader without installing Kobo Desktop.
+## 📚 Features
 
-1. Download `Keybo.zip` from a [GitHub release](https://github.com/CodingWithCalvin/Keybo/releases), or build it from the repository root with `python make_release.py`.
-2. In calibre, open **Preferences → Plugins → Load plugin from file** and select `Keybo.zip`. For a command-line install, run `calibre-customize --add-plugin Keybo.zip`.
-3. Restart calibre and open **Keybo** from the toolbar or menu. Choose the books you want and click **Import selected**. Keybo removes DRM as it imports each protected book.
+- Import several Kobo books as EPUB in one go.
+- See which books are missing from the current calibre library. Books already in calibre appear in a separate, collapsed list.
+- Save a match when a Kobo title or author is spelled differently in calibre.
 
-If you used an earlier Obok build, calibre lists Keybo as a separate plugin. Keybo picks up your existing Kobo settings and recognizes links you saved with this fork's **Match to library** command.
+## 🔌 Install and connect
 
-## Choose books to import
+1. Use **calibre 7.6.0 or later**. Download **Keybo.zip** from the [GitHub releases](https://github.com/CodingWithCalvin/Keybo/releases).
+2. In calibre, open **Preferences → Plugins → Load plugin from file**, select the ZIP, and restart calibre.
+3. Connect your eReader by USB, tap **Connect** on its screen, and wait for calibre to recognize it. If you use Kobo Desktop instead, sync the app and download the books you want. Kobo Desktop **4.38.23483** is verified on Windows. Compatibility with earlier versions is unconfirmed.
+4. Open **Keybo** from the calibre toolbar or menu.
 
-Download your books in Kobo Desktop or connect your eReader before opening Keybo. If both sources are available, Keybo uses the connected reader. Disconnect it to browse your desktop books.
+Coming from Obok? Keybo appears as a separate plugin in calibre and picks up existing Kobo settings and library matches saved with this fork.
 
-| Picker section | What the status means |
-| --- | --- |
-| **Unmatched books** | **No** means Keybo found no title-and-author match. **Unknown** means the Kobo title or author is missing and the book needs review. |
-| **Matched books** | **Yes** means Keybo found a match automatically. **Matched** means you saved a link to a calibre entry. Expand this section to see those books. |
+## Choose your books
 
-Click **Select missing** to select the books marked **No**, review the selection, then click **Import selected**.
+| Picker section | In calibre | What it means |
+| --- | --- | --- |
+| Unmatched books | **No** | Keybo found no match by title and author. |
+| Unmatched books | **Unknown** | The Kobo title or author is missing. Review the book manually. |
+| Matched books | **Yes** | The title and author match a calibre entry. |
+| Matched books | **Matched** | You linked this Kobo book to a calibre entry. |
 
-If you recognize a book listed as unmatched, right-click it and choose **Match to library**. Search by the calibre title or author, choose the entry, and click **Save match**. The book moves into **Matched books**. The link is saved immediately for this library and survives title or author edits. Use the same menu to change or remove it.
+Click **Select missing** to highlight every book marked **No**, or select individual books. Expand **Matched books** if you want to include any of those titles. Click **Import selected** to start.
 
-## Configuration and troubleshooting
+If you recognize an unmatched book, right-click it and choose **Match to library**. Search by title, author, or calibre ID, choose the entry, and click **Save match**. The book moves to **Matched books**. The link is specific to this calibre library and survives changes to the title or author. Use the same menu to change or remove it.
 
-Open **Preferences → Plugins**, select **Keybo**, and click **Customize plugin** to set the Kobo Desktop directory, enter an eReader serial number, or choose how to handle duplicate books.
+### Source and format options • Unreleased
 
-To report a problem, restart calibre in debug mode, reproduce the issue, and close calibre to view the log. Include the relevant error, your calibre and Keybo versions, and whether you used Kobo Desktop or an eReader.
+The following controls are coming after **v1.0.0**. The published v1.0.0 ZIP imports EPUB and chooses the source automatically.
 
-For Kobo Desktop issues, include the Desktop app version shown in your operating system's list of installed apps.
+- **Source** opens on **Connected Device** when a Kobo is connected. Choose **Kobo Desktop** to browse the app's downloads or **Both** to see each Kobo volume once. Unavailable sources are grayed out. If both sources list the same book, Keybo prefers a downloaded copy and uses the reader's copy when both have the file.
+- **Import as** starts with **EPUB**. Choose **KEPUB** to keep the Kobo markup and store the book as KEPUB in calibre. Keybo remembers the format when you confirm an import. Your duplicate-book setting controls whether Keybo can add the selected format to an existing calibre entry alongside another format.
 
-## Development
+## ⚙️ How it works
 
-The [src/](src/) directory contains the calibre plugin, including its Kobo reader code, dialogs, translations, and help. From the repository root, install the test dependencies and run pytest.
+**Finding the books.** Once calibre recognizes a USB reader, Keybo reads a temporary copy of its `.kobo/KoboReader.sqlite` catalog. The catalog supplies titles and authors. Each book’s Kobo volume ID points to its downloaded file in `.kobo/kepub/`. With Kobo Desktop, Keybo uses the app’s local `Kobo.sqlite` catalog and the `kepub/` folder beside it. This is why a title can appear in the list before the book itself finishes downloading.
 
-```sh
-python -m pip install pytest pycryptodomex
-python -m pytest
-```
+**Finding the reader’s serial.** If you’ve entered serial numbers in **Customize plugin**, Keybo uses those. Otherwise it reads the `deviceSerial` value in `.adobe-digital-editions/device.xml` on the reader. Starting with the unreleased build, if that file is missing, unreadable, or has no serial, Keybo reads the first field before the comma in `.kobo/version`. The picker can show the USB catalog even when it can’t find a serial.
 
-When `calibre-debug` is on your PATH, the suite also exercises the picker using a temporary calibre profile and library.
+**Importing a book.** For a protected USB download, Keybo uses the reader’s serial and the Kobo account information in that catalog to identify the key that opens the book. Desktop downloads use the local Kobo account and computer identifiers, so you can import from Desktop with the reader unplugged. DRM-free downloads can be copied directly. When you click **Import selected**, Keybo adds a copy to calibre. Choosing KEPUB in the new picker preserves the Kobo reading-location markup in that copy.
 
-## Release a version
+## 🔎 Troubleshooting
 
-Keybo starts at **1.0.0**. The calibre plugin and build both read the version tuple in [src/obok/version.py](src/obok/version.py). Increment the patch for a fix, the minor version for a compatible feature, or the major version for a breaking change.
+- **A download is missing.** Check that the book opens on the reader or in Kobo Desktop. If Desktop uses a custom library folder, set **Kobo directory** under **Preferences → Plugins → Keybo → Customize plugin**.
+- **The reader's books appear, but protected books fail to import.** Check that the serial saved in **Preferences → Plugins → Keybo → Customize plugin** belongs to this reader, or clear the saved serials to use automatic detection.
+- **An import fails.** Restart calibre in debug mode, repeat the import, then close calibre to see the log. Include the error, your calibre and Keybo versions, and the source you used in a [bug report](https://github.com/CodingWithCalvin/Keybo/issues). For Kobo Desktop, include its version from your operating system's installed apps list.
 
-1. Set the version tuple, update [CHANGELOG.md](CHANGELOG.md), and merge the changes into `main`.
-2. From the release commit, run `python make_release.py --tag v1.0.0`, substituting the intended version. The build checks that the tag matches the plugin version.
-3. Tag that commit with `git tag -a v1.0.0 -m "Release 1.0.0"` and push the tag with `git push origin v1.0.0`, using the same version throughout.
+## Credits and license
 
-Pull requests and pushes to `main` run the test suite and build an installable ZIP. Pushing a version tag also publishes the tested ZIP and generated notes in a GitHub release.
-
-## Credits
-
-Physisticated wrote the original Obok script. An anonymous contributor adapted it for calibre, and norbusan added eReader support. This fork builds on work by Apprentice Alf, Apprentice Harper, noDRM, and other Obok contributors. [Changelog](CHANGELOG.md)
+Physisticated wrote the original Obok script. An anonymous contributor adapted it for calibre, and norbusan added eReader support. Keybo builds on their work and contributions from Apprentice Alf, Apprentice Harper, noDRM, and other Obok contributors. [Changelog](CHANGELOG.md)
 
 Keybo is distributed under the [GNU General Public License v3](LICENSE).
