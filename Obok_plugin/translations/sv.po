@@ -245,16 +245,13 @@ msgstr "av okända skäl. Jag skäms!"
 msgid "<p>{0} not added because {1}"
 msgstr "<p>{0} lades inte till på grund av {1}"
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\common_utils.py:226
 msgid "Help"
 msgstr "Hjälp"
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\common_utils.py:235
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\utilities.py:214
 msgid "Restart required"
 msgstr "Kräver omstart"
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\common_utils.py:236
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\utilities.py:215
 msgid ""
 "Title image not found - you must restart Calibre before using this plugin!"
@@ -262,7 +259,6 @@ msgstr ""
 "Titelbild hittades inte - du måste starta om calibre innan du använder denna "
 "insticksmodul!"
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\common_utils.py:322
 msgid "Undefined"
 msgstr "Odefinierad"
 

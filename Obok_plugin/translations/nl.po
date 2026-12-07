@@ -18,22 +18,20 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "X-Generator: Poedit 1.6.10\n"
 
-#: common_utils.py:220
 msgid "Help"
 msgstr "Help"
 
-#: common_utils.py:229 utilities.py:207
+#: utilities.py:207
 msgid "Restart required"
 msgstr "Opnieuw opstarten vereist"
 
-#: common_utils.py:230 utilities.py:208
+#: utilities.py:208
 msgid ""
 "Title image not found - you must restart Calibre before using this plugin!"
 msgstr ""
 "Afbeelding niet gevonden. - Calibre moet opnieuw opgestart worden voordat "
 "deze plugin kan worden gebruikt!"
 
-#: common_utils.py:316
 msgid "Undefined"
 msgstr "Niet gedefinieerd"
 

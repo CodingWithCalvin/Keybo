@@ -251,16 +251,13 @@ msgstr "por razones desconocidas. ¡Dios, qué vergüenza!"
 msgid "<p>{0} not added because {1}"
 msgstr "<p><b>{0}</b> no se ha añadido porque {1}"
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\common_utils.py:226
 msgid "Help"
 msgstr "Ayuda"
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\common_utils.py:235
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\utilities.py:214
 msgid "Restart required"
 msgstr "Se necesita reiniciar"
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\common_utils.py:236
 #: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\utilities.py:215
 msgid ""
 "Title image not found - you must restart Calibre before using this plugin!"
@@ -268,7 +265,6 @@ msgstr ""
 "Imagen del título no encontrada - ¡debes reiniciar Calibre antes de usar "
 "este plugin!"
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\common_utils.py:322
 msgid "Undefined"
 msgstr "Indefinido"
 

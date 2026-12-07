@@ -1,22 +1,10 @@
-"""Obok (Kobo) helpers: Linux library autodetection (C2), legacy key (C4)."""
-import importlib.util
-import os
+"""Tests for Kobo library discovery and the legacy Obok helper."""
 import sys
 
 import pytest
 
-from conftest import OBOK_DIR
-
-
-def _load(name):
-    spec = importlib.util.spec_from_file_location(name, os.path.join(OBOK_DIR, name + ".py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-obok = _load("obok")
-legacy_obok = _load("legacy_obok")
+import legacy_obok
+import obok
 
 
 @pytest.fixture
@@ -24,8 +12,8 @@ def fake_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setenv("HOME", str(home)) #does this even work on Windows?
-    monkeypatch.setattr(obok, "KOBODIR_LINUX_ROOTS", ("~", str(tmp_path / "mnt") ))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(obok, "KOBODIR_LINUX_ROOTS", ("~", str(tmp_path / "mnt")))
     return home
 
 

@@ -1,46 +1,33 @@
-"""make_release.py must ship clean plugin zips (E1)."""
-import io
+"""The Obok release is a directly installable calibre plugin."""
 import shutil
+import subprocess
 import sys
-import zipfile
-
-from conftest import REPO_ROOT
-
-sys.path.insert(0, REPO_ROOT)
-import make_release  # noqa: E402
+from pathlib import Path
+from zipfile import ZipFile
+from make_release import IGNORE_JUNK
 
 
-def test_release_zips_exclude_junk_and_are_patched(tmp_path, monkeypatch):
-    for name in ("DeDRM_plugin", "Obok_plugin"):
-        shutil.copytree(f"{REPO_ROOT}/{name}", tmp_path / name,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    for name in ("DeDRM_plugin_ReadMe.txt", "obok_plugin_ReadMe.txt", "ReadMe_Overview.txt"):
-        shutil.copy(f"{REPO_ROOT}/{name}", tmp_path / name)
-    # plant junk that must not ship
-    for plugin in ("DeDRM_plugin", "Obok_plugin"):
-        (tmp_path / plugin / "__pycache__").mkdir()
-        (tmp_path / plugin / "__pycache__" / "x.cpython-311.pyc").write_bytes(b"junk")
-        (tmp_path / plugin / "leftover.py.tmp").write_bytes(b"junk")
-        (tmp_path / plugin / ".DS_Store").write_bytes(b"junk")
-    monkeypatch.chdir(tmp_path)
+def test_release_contains_only_obok_plugin_files(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    script = tmp_path / 'make_release.py'
+    shutil.copyfile(root / script.name, script)
+    source = tmp_path / 'Obok_plugin'
+    shutil.copytree(root / source.name, source, ignore=IGNORE_JUNK)
+    expected = {path.relative_to(source).as_posix() for path in source.rglob('*') if path.is_file()}
+    junk = ('__pycache__/cached.pyc', 'obok/leftover.py.tmp', '.DS_Store')
+    for name in junk:
+        path = source / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b'junk')
 
-    result = make_release.make_release(None)
+    subprocess.run([sys.executable, str(script)], cwd=tmp_path, check=True)
 
-    with zipfile.ZipFile(result) as outer:
-        assert sorted(outer.namelist()) == ["DeDRM_plugin.zip", "DeDRM_plugin_ReadMe.txt", "Obok_plugin.zip",
-                                            "ReadMe_Overview.txt", "obok_plugin_ReadMe.txt"]
-        for inner_name in ("DeDRM_plugin.zip", "Obok_plugin.zip"):
-            with zipfile.ZipFile(io.BytesIO(outer.read(inner_name))) as inner:
-                names = inner.namelist()
-                assert names, inner_name
-                assert not [n for n in names if "__pycache__" in n or n.endswith((".pyc", ".tmp")) or ".DS_Store" in n]
-                if inner_name == "DeDRM_plugin.zip":
-                    init = inner.read("__init__.py")
-                    assert b"#@@CALIBRE_COMPAT_CODE@@" not in init
-                    assert b"CALIBRE_COMPAT_CODE_START" in init
-                else:
-                    assert "obok/obok.py" in names
-                    assert b"#@@CALIBRE_COMPAT_CODE@@" not in inner.read("obok/obok.py") or True
-    # temp dirs cleaned up, live tree untouched
-    assert not (tmp_path / "DeDRM_plugin_temp").exists() and not (tmp_path / "Obok_plugin_temp").exists()
-    assert (tmp_path / "DeDRM_plugin" / "leftover.py.tmp").exists()
+    with ZipFile(tmp_path / 'Obok_plugin.zip') as archive:
+        assert archive.testzip() is None
+        names = {entry.filename for entry in archive.infolist() if not entry.is_dir()}
+        assert {'__init__.py', 'action.py', 'obok/obok.py', 'images/obok.png',
+                'plugin-import-name-obok_dedrm.txt'} <= names
+        assert names == expected
+        for name in names:
+            assert archive.read(name) == (source / name).read_bytes()
+    assert all((source / name).is_file() for name in junk)

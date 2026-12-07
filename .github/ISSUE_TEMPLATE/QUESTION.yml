@@ -1,41 +1,31 @@
-name: Question
-description: Questions for DeDRM Project
+name: Question or bug report
+description: Ask a question or report a problem with Obok for calibre.
 body:
   - type: textarea
     id: question
     attributes:
-      label: Question / bug report
-      description: Please enter your question / your bug report.
+      label: What happened?
+      description: Describe what you were trying to do, the steps you took, and what you saw.
   - type: input
     id: calibre-version
     attributes:
-      label: Which version of Calibre are you running?
-      description: "Example: 6.23"
-      placeholder: "6.23"
-    validations: 
+      label: Which version of calibre are you running?
+    validations:
       required: true
   - type: input
     id: plugin-version
     attributes:
-      label: Which version of the DeDRM plugin are you running?
-      description: "Example: v10.0.2"
-      placeholder: "v10.0.2"
-    validations: 
+      label: Which version of Obok DeDRM are you running?
+      description: For a local build, include the commit if known.
+    validations:
       required: true
   - type: input
-    id: kindle-version
+    id: kobo-source
     attributes:
-      label: If applicable, which version of the Kindle software are you running?
-      description: "Example: 1.24"
-      placeholder: "Leave empty if unrelated to Kindle books"
-    validations: 
-      required: false
+      label: Which Kobo source are you using?
+      placeholder: Kobo Desktop on Windows, or a Kobo eReader model
   - type: textarea
     id: log
     attributes:
-      label: Log output
-      description: If applicable, please post your log output here - into the code block.
-      value: |
-        ```log
-        Paste log output here.
-        ```
+      label: Relevant debug log excerpt
+      render: text
