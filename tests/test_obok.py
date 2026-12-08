@@ -127,6 +127,22 @@ def test_explicit_desktop_source_ignores_connected_reader(kobo_sources):
         assert [book.title for book in library.books] == ["Desktop book"]
 
 
+def test_catalog_edition_fields_and_older_schema(kobo_sources):
+    reader, desktop = kobo_sources
+    with closing(sqlite3.connect(desktop / 'Kobo.sqlite')) as db:
+        for field in ('Publisher', 'ISBN', 'ImageId'):
+            db.execute('ALTER TABLE content ADD COLUMN ' + field + ' TEXT')
+        db.execute('UPDATE content SET Publisher=?, ISBN=?, ImageId=?',
+                   ('Example Press', '9780306406157', 'specific-cover'))
+        db.commit()
+    with closing(obok.KoboLibrary(desktopkobodir=str(desktop), source='desktop')) as library:
+        book, = library.books
+        assert (book.publisher, book.isbn, book.image_id) == ('Example Press', '9780306406157', 'specific-cover')
+    with closing(obok.KoboLibrary(device_path=str(reader), source='usb')) as library:
+        book, = library.books
+        assert (book.publisher, book.isbn, book.image_id) == (None, None, None)
+
+
 def test_desktop_before_first_download(kobo_sources):
     _, desktop = kobo_sources
     (desktop / 'kepub' / 'local-book').unlink()

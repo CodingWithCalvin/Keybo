@@ -33,6 +33,12 @@ and prefers a downloaded copy. When both sources have the file, Keybo uses
 the reader’s copy. The picker skips Kobo samples. If only one source has the full book,
 <b>Both</b> shows that edition.</p>
 
+<p>Select a book in either section to preview its cover and check its publisher,
+ISBN, Kobo volume ID, and source. For editions with the same title, the Kobo
+volume ID lets you tell the two listings apart even if cover art is unavailable.
+If local artwork is missing, <b>Load cover from Kobo</b> retrieves the cover
+when the Kobo catalog supplies its image ID.</p>
+
 <p>Use <b>Import as</b> to choose <b>EPUB</b> or <b>KEPUB</b>. Keybo starts
 with KEPUB and remembers your choice as soon as you change it. Choose KEPUB to keep
 the Kobo edition directly in your calibre library. Keybo can add it to an
@@ -41,8 +47,8 @@ existing entry that already has EPUB.</p>
 <h3>Matching books to your calibre library</h3>
 
 <p><b>Unmatched books</b> shows Kobo books marked <b>No</b> and books marked
-<b>Unknown</b> because their title or author is missing. Expand <b>Matched books</b>
-below to see automatic title and author matches (<b>Yes</b>) and saved links
+<b>Unknown</b> because metadata is missing or the edition is ambiguous. Expand <b>Matched books</b>
+below to see automatic matches by volume ID, ISBN, or title and author (<b>Yes</b>) and saved links
 (<b>Matched</b>). Selection and import apply to the expanded sections.</p>
 
 <p>If a book you own shows <b>No</b> or <b>Unknown</b>, right-click its row and choose

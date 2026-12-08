@@ -6,12 +6,14 @@ __license__  = 'GPL v3'
 __docformat__ = 'restructuredtext en'
 
 
-import os, traceback, zipfile
-import binascii
+import os, zipfile
 import shutil
 import sqlite3
-from contextlib import ExitStack
+import zlib
+from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
+from html import escape
+from xml.etree.ElementTree import ParseError
 
 try:
     from PyQt5.Qt import QToolButton, QUrl
@@ -24,8 +26,6 @@ from calibre.gui2.device import device_signals
 from calibre.utils.config import config_dir
 from calibre.ptempfile import TemporaryDirectory, PersistentTemporaryFile
 
-from calibre.ebooks.metadata import string_to_authors
-from calibre.ebooks.metadata.book.base import Metadata
 from calibre.ebooks.metadata.meta import get_metadata
 
 from calibre_plugins.keybo.dialogs import (SelectionDialog, DecryptAddProgressDialog,
@@ -40,6 +40,7 @@ from calibre_plugins.keybo.utilities import (
 from calibre_plugins.keybo.obok.desktop import desktop_app_installed
 from calibre_plugins.keybo.obok.obok import KoboLibrary, desktop_library_dir, merge_source_books
 from calibre_plugins.keybo.obok.legacy_obok import legacy_obok
+from calibre_plugins.keybo.library_matches import VOLUME_IDENTIFIER, edition_matches, kobo_volume_id, saved_matches
 
 PLUGIN_ICONS = ['images/keybo.png']
 
@@ -50,33 +51,40 @@ except NameError:
     debug_print("keybo::action.py - exception when loading translations")
     pass # load_translations() added in calibre 1.9
 
-def bhex(smth):
-    if not isinstance(smth, (bytes, bytearray)):
-      smth = smth.encode('latin-1')
-    return binascii.hexlify(smth)
+class BookImportError(Exception):
+    """A reason suitable for displaying in the results for one book."""
 
 
-def matches_kobo_metadata(book, find_matches):
-    authors = string_to_authors(book.author or '')
-    if not (book.title or '').strip() or not authors:
-        return None
-    if find_matches(Metadata(book.title, authors)):
-        return True
+class _KeyRejected(Exception):
+    pass
 
-    # Kobo also uses "First Author, Second Author". Keep "Last, First"
-    # and names with a suffix intact when trying the alternate credits.
-    if ',' in book.author:
-        credits = []
-        for author in authors:
-            parts = [part.strip() for part in author.split(',')]
-            if all(len(part.split()) > 1 for part in parts):
-                credits.extend(parts)
-            else:
-                credits.append(author)
-        if credits != authors:
-            return bool(find_matches(Metadata(book.title, credits)))
-    return False
-    
+
+def open_source_file(path):
+    try:
+        return open(path, 'rb')
+    except FileNotFoundError as err:
+        raise BookImportError(_('The book file is missing. Download the full book in this source and try again.')) from err
+    except OSError as err:
+        raise BookImportError(_('Keybo could not open the book file for reading ({}).').format(type(err).__name__)) from err
+
+
+@contextmanager
+def temporary_import_file(import_format, directory):
+    output = None
+    try:
+        with PersistentTemporaryFile('.' + import_format.lower(), dir=directory) as output:
+            yield output
+    except Exception:
+        if output is not None:
+            with suppress(FileNotFoundError):
+                os.remove(output.name)
+        raise
+
+
+def import_failure_text(title, source, reason):
+    return _('{0} ({1}) — {2}').format(escape(title or _('Unknown Book Title')), escape(source), escape(reason))
+
+
 class InterfacePluginAction(InterfaceAction):
     name = PLUGIN_NAME
     action_spec = (PLUGIN_NAME, None,
@@ -117,6 +125,7 @@ class InterfacePluginAction(InterfaceAction):
         Main processing/distribution method
         '''
         self.count = 0
+        self.catalog_books = []
         self.books_to_add = []
         self.formats_to_add = []
         self.add_books_cancelled = False
@@ -167,9 +176,6 @@ class InterfacePluginAction(InterfaceAction):
                 return
             self.import_format = dlg.import_format
             keys_by_volume = self._selected_book_keys(books, library_by_volume)
-            if all(book.has_drm for book in books) and not any(keys_by_volume.values()):
-                showErrorDlg(_('No keys were found for the selected books.'), self.gui)
-                return
             with TemporaryDirectory(suffix='_keybo') as self.tdir:
                 self._import_selected(books, keys_by_volume)
 
@@ -202,6 +208,8 @@ class InterfacePluginAction(InterfaceAction):
                     # Read each catalog separately so a damaged one cannot hide the other.
                     try:
                         catalog = library.books
+                        for book in catalog:
+                            book.import_source = label
                     except Exception:
                         library.close()
                         raise
@@ -214,6 +222,7 @@ class InterfacePluginAction(InterfaceAction):
         books, owners = merge_source_books(active)
         library_by_volume.clear()
         library_by_volume.update(owners)
+        self.catalog_books = books
         return books, self.get_library_status(books), '\n'.join(messages)
 
     def _selected_book_keys(self, books, library_by_volume):
@@ -229,9 +238,8 @@ class InterfacePluginAction(InterfaceAction):
                 keys = [legacy_key] if legacy_key is not None else []
                 try:
                     keys.extend(library.userkeys)
-                except Exception:
-                    print(_('Could not retrieve keys from the Kobo library.'))
-                    traceback.print_exc()
+                except Exception as err:
+                    print(_('Could not retrieve keys from the Kobo library ({}).').format(type(err).__name__))
                 keys_by_library[library] = keys
         return {book.volumeid: keys_by_library[library_by_volume[book.volumeid]] for book in books}
 
@@ -247,6 +255,12 @@ class InterfacePluginAction(InterfaceAction):
         # If we have decrypted books to work with, feed the list of decrypted books details
         # and the callback function (self.add_new_books) to the ProgressDialog dispatcher.
         if len(self.books_to_add):
+            extracted = {mi.get_identifiers()[VOLUME_IDENTIFIER]: mi for mi, formats in self.books_to_add}
+            catalog = {b.volumeid: b for b in self.catalog_books}
+            catalog.update((b.volumeid, b) for b in books)
+            self.import_homes = edition_matches(self.db, catalog.values(), extracted)
+            for volume, target in saved_matches(self.db, books).items():
+                self.import_homes[volume] = {target}
             d = DecryptAddProgressDialog(self.gui, self.books_to_add, self.add_new_books, self.db, 'calibre',
                                status_msg_type='new calibre books', action_type=('Adding','Addition'))
             # Canceled the "add new books to calibre" process;
@@ -291,13 +305,7 @@ class InterfacePluginAction(InterfaceAction):
 
     def get_library_status(self, books):
         """Match the Kobo catalogue against the currently open calibre library."""
-        if hasattr(self.db, 'data_for_find_identical_books'):
-            from calibre.db.utils import find_identical_books
-            find_matches = partial(find_identical_books, data=self.db.data_for_find_identical_books())
-        else:
-            find_matches = self.db.find_identical_books
-
-        return {book.volumeid: matches_kobo_metadata(book, find_matches) for book in books}
+        return {volume: None if ids is None else bool(ids) for volume, ids in edition_matches(self.db, books).items()}
 
     def get_decrypted_kobo_books(self, book, keys_by_volume):
         '''
@@ -305,27 +313,46 @@ class InterfacePluginAction(InterfaceAction):
 
         :param book: A KoboBook object that is to be decrypted.
         '''
+        path = None
         try:
             if book.has_drm:
                 decrypted = self.decryptBook(book, keys_by_volume[book.volumeid])
                 if not decrypted['success']:
-                    self.decryption_errors.append((book.title, _('decryption errors')))
-                    return False
+                    raise BookImportError(_('None of the available keys could decrypt this copy.'))
                 path = decrypted['fileobj'].name
                 decrypted['fileobj'].close()
             else:
-                with open(book.filename, 'rb') as original, PersistentTemporaryFile(
-                        '.' + self.import_format.lower(), dir=self.tdir) as output:
+                with open_source_file(book.filename) as original, temporary_import_file(self.import_format, self.tdir) as output:
+                    with zipfile.ZipFile(original):
+                        pass  # calibre's metadata reader can accept a broken file as an untitled EPUB.
+                    original.seek(0)
                     shutil.copyfileobj(original, output)
                     path = output.name
             # EPUB and KEPUB share the same package metadata.
             with open(path, 'rb') as stream:
-                mi = get_metadata(stream, 'epub')
+                try:
+                    mi = get_metadata(stream, 'epub')
+                except Exception as err:
+                    raise BookImportError(_('Calibre could not read the book metadata ({}).').format(type(err).__name__)) from err
+        except BookImportError as err:
+            reason = str(err)
+        except (zipfile.BadZipFile, EOFError, zlib.error):
+            reason = _('The book archive is damaged or incomplete. Download the full book again and retry.')
         except OSError as err:
-            self.decryption_errors.append((book.title, str(err)))
-            return False
-        self.books_to_add.append((mi, {self.import_format: path}))
-        return True
+            reason = _('Keybo could not prepare the temporary import file ({}).').format(err.strerror or type(err).__name__)
+        except Exception as err:
+            reason = _('An unexpected error occurred while preparing this book ({}).').format(type(err).__name__)
+        else:
+            mi.set_identifier(VOLUME_IDENTIFIER, book.volumeid)
+            if not mi.isbn and getattr(book, 'isbn', None):
+                mi.isbn = book.isbn
+            self.books_to_add.append((mi, {self.import_format: path}))
+            return True
+        if path:
+            with suppress(FileNotFoundError):
+                os.remove(path)
+        self.decryption_errors.append((book.title, getattr(book, 'import_source', _('Kobo')), reason))
+        return False
 
     def add_new_books(self, books_to_add):
         '''
@@ -337,32 +364,32 @@ class InterfacePluginAction(InterfaceAction):
 
         cfg_add_duplicates = (cfg['finding_homes_for_formats'] == 'Add new entry')
 
-        added = self.db.add_books(books_to_add, add_duplicates=cfg_add_duplicates, run_hooks=False)
-        if len(added[0]):
-            # Record the id(s) that got added
-            for id in added[0]:
-                print (_('{0} - Added {1}').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION, books_to_add[0][0].title))
-                self.ids_of_new_books.append((id, books_to_add[0][0]))
-        if len(added[1]):
-            # Build a list of details about the books that didn't get added because duplicate were detected.
-            for mi, formats in added[1]:
-                print (_('{0} - {1} already exists. Will try to add format later.').format(PLUGIN_NAME + ' v' + PLUGIN_VERSION, mi.title))
-                self.duplicate_book_list.append((mi, formats[self.import_format], _('duplicate detected')))
+        mi, formats = books_to_add[0]
+        volume = mi.get_identifiers()[VOLUME_IDENTIFIER]
+        homes = self.import_homes.get(volume)
+        if homes and not cfg_add_duplicates:
+            self.duplicate_book_list.append((mi, formats[self.import_format], homes))
             return False
-        return True
+        # The picker resolved duplicates by edition. calibre's own duplicate
+        # check would merge different store volumes that share a title.
+        added, _duplicates = self.db.add_books(books_to_add, add_duplicates=True, run_hooks=False)
+        self.ids_of_new_books.extend((book_id, mi) for book_id in added)
+        return bool(added)
 
     def add_book_format(self, book_id, mi, path):
         if self.db.add_format(book_id, self.import_format, path, replace=False, run_hooks=False):
+            identifiers = dict(self.db.field_for('identifiers', book_id) or {})
+            if not kobo_volume_id(identifiers):
+                identifiers[VOLUME_IDENTIFIER] = mi.get_identifiers()[VOLUME_IDENTIFIER]
+                self.db.set_field('identifiers', {book_id: identifiers})
             self.successful_format_adds.append((book_id, mi))
             return True
         self.no_home_for_book.append(mi)
         return False
 
     def process_book_formats(self):
-        for book in self.duplicate_book_list:
-            mi, tmp_file = book[0], book[1]
-            dup_ids = self.db.find_identical_books(mi)
-            home_id = self.find_a_home(dup_ids)
+        for mi, tmp_file, edition_ids in self.duplicate_book_list:
+            home_id = self.find_a_home(sorted(edition_ids))
             if home_id is not None:
                 self.formats_to_add.append((home_id, mi, tmp_file))
             else:
@@ -428,56 +455,39 @@ class InterfacePluginAction(InterfaceAction):
 
         :param book: obok file object
         '''
-        result = {}
-        result['success'] = False
-        result['fileobj'] = None
-
-        try:
-            zin = zipfile.ZipFile(book.filename, 'r')
-        except FileNotFoundError:
-            print (_('{0} - File "{1}" not found. Make sure the eBook has been properly downloaded in the Kobo app.').format(PLUGIN_NAME, book.filename))
-            return result
-        #print ('Kobo library filename: {0}'.format(book.filename))
-        for userkey in userkeys:
-            print (_('Trying key: '), bhex(userkey))
+        with open_source_file(book.filename) as source, zipfile.ZipFile(source) as zin:
+            if not userkeys:
+                raise BookImportError(_('No keys were available from this source for this book.'))
             try:
-                fileout = PersistentTemporaryFile('.' + self.import_format.lower(), dir=self.tdir)
-                #print ('Temp file: {0}'.format(fileout.name))
-                # modify the output file to be compressed by default
-                zout = zipfile.ZipFile(fileout.name, "w", zipfile.ZIP_DEFLATED)
-                # ensure that the mimetype file is the first written to the epub container
-                # and is stored with no compression
-                members = zin.namelist();
+                encrypted_files = book.encryptedfiles
+            except (KeyError, ValueError, AttributeError, ParseError) as err:
+                raise BookImportError(_('The Kobo package information is missing or unreadable. Download the full book again.')) from err
+            except sqlite3.Error as err:
+                raise BookImportError(_('The Kobo catalog could not be read.')) from err
+            for userkey in userkeys:
                 try:
-                    members.remove('mimetype')
-                except Exception:
-                    pass
-                zout.writestr('mimetype', 'application/epub+zip', zipfile.ZIP_STORED)
-                # end of mimetype mod
-                for filename in members:
-                    contents = zin.read(filename)
-                    if filename in book.encryptedfiles:
-                        file = book.encryptedfiles[filename]
-                        contents = file.decrypt(userkey, contents)
-                        # Parse failures mean the key is probably wrong.
-                        file.check(contents)
-                    zout.writestr(filename, contents)
-                zout.close()
-                zin.close()
-                result['success'] = True
-                result['fileobj'] = fileout
-                print ('Success!')
-                return result
-            except ValueError:
-                print (_('Decryption failed, trying next key.'))
-                zout.close()
-                continue
-            except Exception:
-                print (_('Unknown Error decrypting, trying next key..'))
-                zout.close()
-                continue
-        zin.close()
-        return result
+                    with temporary_import_file(self.import_format, self.tdir) as output:
+                        with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as zout:
+                            zout.writestr('mimetype', 'application/epub+zip', zipfile.ZIP_STORED)
+                            for name in zin.namelist():
+                                if name == 'mimetype':
+                                    continue
+                                try:
+                                    contents = zin.read(name)
+                                except OSError as err:
+                                    raise BookImportError(_('Keybo lost access to the source file while reading it.')) from err
+                                if name in encrypted_files:
+                                    resource = encrypted_files[name]
+                                    try:
+                                        contents = resource.decrypt(userkey, contents)
+                                        resource.check(contents)
+                                    except (ValueError, IndexError) as err:
+                                        raise _KeyRejected from err
+                                zout.writestr(name, contents)
+                    return {'success': True, 'fileobj': output}
+                except _KeyRejected:
+                    continue
+        raise BookImportError(_('None of the available keys could decrypt this copy.'))
 
     def build_report(self):
         log = ''
@@ -495,11 +505,11 @@ class InterfacePluginAction(InterfaceAction):
             if self.count != 1:
                 msg = _('<p>Not all selected Kobo books made it into calibre.<br /><br />View report for details.')
                 log += _('<p><b>Total attempted:</b> {}</p>\n').format(self.count)
-                log += _('<p><b>Decryption errors:</b> {}</p>\n').format(len(self.decryption_errors))
+                log += _('<p><b>Import errors:</b> {}</p>\n').format(len(self.decryption_errors))
                 if self.decryption_errors:
                     log += '<ul>\n'
-                    for title, reason in self.decryption_errors:
-                        log += '<li>{}</li>\n'.format(title)
+                    for failure in self.decryption_errors:
+                        log += '<li>{}</li>\n'.format(import_failure_text(*failure))
                     log += '</ul>\n'
                 log += _('<p><b>New Books created:</b> {}</p>\n').format(len(self.ids_of_new_books))
                 if self.ids_of_new_books:
@@ -539,19 +549,17 @@ class InterfacePluginAction(InterfaceAction):
             else:
 
                 # Single book ... don't get fancy.
+                if self.decryption_errors:
+                    return '<p>{}</p>'.format(import_failure_text(*self.decryption_errors[0])), log
                 if self.ids_of_new_books:
                     title = self.ids_of_new_books[0][1].title
                 elif self.successful_format_adds:
                     title = self.successful_format_adds[0][1].title
                 elif self.no_home_for_book:
                     title = self.no_home_for_book[0].title
-                elif self.decryption_errors:
-                    title = self.decryption_errors[0][0]
                 else:
                     title = _('Unknown Book Title')
-                if self.decryption_errors:
-                    reason = _('it couldn\'t be decrypted.')
-                elif self.no_home_for_book:
+                if self.no_home_for_book:
                     reason = _('you skipped this book or its matching entries already had {0}.').format(self.import_format)
                 else:
                     reason = _('of unknown reasons. Gosh I\'m embarrassed!')

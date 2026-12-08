@@ -16,6 +16,7 @@ Keybo removes DRM from downloaded Kobo ebooks and imports them into your calibre
 ## 📚 Features
 
 - Import Kobo books in batches as **KEPUB** or **EPUB**. Keybo remembers your preferred format.
+- Compare editions before importing. Select a row to see its cover, publisher, ISBN, Kobo volume ID, and source.
 - See which books are missing from the current calibre library. Books already in calibre appear in a separate, collapsed list.
 - Save a match when a Kobo title or author is spelled differently in calibre.
 
@@ -32,12 +33,14 @@ Coming from Obok? Keybo appears as a separate plugin in calibre and picks up exi
 
 | Picker section | In calibre | What it means |
 | --- | --- | --- |
-| Unmatched books | **No** | Keybo found no match by title and author. |
-| Unmatched books | **Unknown** | The Kobo title or author is missing. Review the book manually. |
-| Matched books | **Yes** | The title and author match a calibre entry. |
+| Unmatched books | **No** | Keybo found no matching edition. |
+| Unmatched books | **Unknown** | Metadata is missing or multiple editions could match. Review the book manually. |
+| Matched books | **Yes** | Keybo found a matching Kobo volume ID, ISBN, or unambiguous title and author. |
 | Matched books | **Matched** | You linked this Kobo book to a calibre entry. |
 
 Click **Select missing** to highlight every book marked **No**, or select individual books. Expand **Matched books** if you want to include any of those titles. Click **Import selected** to start.
+
+When two editions have the same title, select each row in turn. The preview shows artwork from the local Kobo cache or the ebook, along with the edition details Kobo supplied. If local art is missing and the catalog identifies a store cover, click **Load cover from Kobo** to fetch it. The **Kobo volume ID** distinguishes store editions even when their covers and titles look alike.
 
 If you recognize an unmatched book, right-click it and choose **Match to library**. Search by title, author, or calibre ID, choose the entry, and click **Save match**. The book moves to **Matched books**. The link is specific to this calibre library and survives changes to the title or author. Use the same menu to change or remove it.
 

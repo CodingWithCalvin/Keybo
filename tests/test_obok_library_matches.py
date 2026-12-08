@@ -116,6 +116,7 @@ def check_book_picker(package, library):
         check_picker_size(app, action)
         check_grouped_picker(app, action, all_books, check_status(action, all_books), target, other_target)
         check_source_picker(app, action, linked, missing, kobo_book('missing', 'Desktop edition'))
+        check_edition_preview(app, action, Path(package).parent)
 
         save_match(api, linked.volumeid, other_target)
         assert saved_matches(api, books) == {linked.volumeid: other_target}
@@ -133,6 +134,7 @@ def check_book_picker(package, library):
         gui_action = make_gui_action(api)
         check_live_device_signals(gui_action)
         check_import_formats(gui_action, api, Path(package).parent)
+        check_import_errors(gui_action, Path(package).parent)
     check_toolbar_startup(package, plugin)
 
 
@@ -340,6 +342,7 @@ def check_import_formats(plugin, db, directory):
     from io import BytesIO
     from unittest.mock import Mock, patch
     from zipfile import ZipFile
+    from calibre.ebooks.metadata.book.base import Metadata
 
     from calibre_plugins.keybo import action
     from calibre_plugins.keybo.obok.obok import KoboBook
@@ -394,6 +397,37 @@ def check_import_formats(plugin, db, directory):
             assert db.find_identical_books(mi) == {book_id}
             assert {fmt: db.format(book_id, fmt) for fmt in originals} == originals
 
+        # Two store editions with identical credits should have independent
+        # import histories, including when the second is added as another format.
+        twins = []
+        for volume in ('store-edition-a', 'store-edition-b'):
+            path = directory / volume
+            write_sample_kepub(path, 'Same title', volume)
+            twins.append(KoboBook(volume, 'Same title', str(path), 'drm-free', None, author='Example Author'))
+        run_import(twins[0], 'KEPUB')
+        first_id = plugin.ids_of_new_books[0][0]
+        assert plugin.get_library_status(twins) == {'store-edition-a': True, 'store-edition-b': False}
+        run_import(twins[1], 'EPUB')
+        second_id = plugin.ids_of_new_books[0][0]
+        assert second_id != first_id
+        assert db.formats(first_id) == ('KEPUB',)
+        assert db.field_for('identifiers', second_id)['kobo-volumeid'] == 'store-edition-b'
+        db.set_field('title', {second_id: 'Renamed locally'})
+        run_import(twins[1], 'KEPUB')
+        assert [target for target, _ in plugin.successful_format_adds] == [second_id]
+        assert plugin.get_library_status(twins) == {'store-edition-a': True, 'store-edition-b': True}
+
+        # Libraries created before Keybo tracked volume IDs can have an ISBN,
+        # an ambiguous title-only entry, or a store URL slug in the 'kobo' field.
+        old = db.create_book_entry(Metadata('Legacy editions', ['Example Author']))
+        for b in twins:
+            b.title = 'Legacy editions'
+            b.volumeid = 'legacy-' + b.volumeid
+        assert list(plugin.get_library_status(twins).values()) == [None, None]
+        twins[0].isbn, twins[1].isbn = '9783161484100', '9780306406157'
+        db.set_field('identifiers', {old: {'kobo': 'legacy-store-slug', 'isbn': '0306406152'}})
+        assert plugin.get_library_status(twins) == {twins[0].volumeid: False, twins[1].volumeid: True}
+
     path = directory / 'synthetic-decrypt-result.epub'
     write_sample_kepub(path, 'Title from the output archive', 'A synthetic chapter.')
     protected = KoboBook('protected', 'Catalog title', None, 'kepub', None)
@@ -406,6 +440,63 @@ def check_import_formats(plugin, db, directory):
     [(metadata, formats)] = plugin.books_to_add
     assert metadata.title == 'Title from the output archive'
     assert formats == {'KEPUB': str(path)}
+
+
+def check_import_errors(plugin, directory):
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+    from zipfile import ZipFile
+
+    from calibre_plugins.keybo import action
+
+    output_dir = directory / 'diagnostic-outputs'
+    output_dir.mkdir()
+    filename = directory / 'diagnostic-source.epub'
+    rejected_resource = Mock()
+    rejected_resource.decrypt.side_effect = ValueError('fixture rejected')
+    book = SimpleNamespace(title='Example <title>', filename=str(filename), volumeid='sample',
+                           import_source='USB & test', has_drm=True, encryptedfiles={'chapter': rejected_resource})
+    plugin.import_format = 'EPUB'
+    plugin.tdir = str(output_dir)
+    plugin.books_to_add = []
+    plugin.decryption_errors = []
+    plugin.ids_of_new_books = plugin.successful_format_adds = []
+    plugin.no_home_for_book = []
+    plugin.add_books_cancelled = plugin.add_formats_cancelled = False
+    key = b'private-fixture-only'
+    captured = StringIO()
+
+    def fails(keys, expected):
+        with redirect_stdout(captured):
+            assert not plugin.get_decrypted_kobo_books(book, {book.volumeid: keys})
+        title, source, reason = plugin.decryption_errors[-1]
+        assert (title, source) == (book.title, book.import_source)
+        assert expected in reason, reason
+        assert key.decode() not in reason
+        assert list(output_dir.iterdir()) == []
+        assert not plugin.books_to_add
+
+    fails([key], 'file is missing')
+    filename.write_bytes(b'truncated')
+    fails([key], 'damaged or incomplete')
+    with ZipFile(filename, 'w') as archive:
+        archive.writestr('chapter', b'fixture')
+    fails([], 'No keys were available')
+    fails([key], 'None of the available keys could decrypt')
+    rejected_resource.decrypt.assert_called_once_with(key, b'fixture')
+    with patch.object(action, 'PersistentTemporaryFile', side_effect=OSError('disk full')):
+        fails([key], 'temporary import file')
+    assert key.decode() not in captured.getvalue()
+    plugin.count = len(plugin.decryption_errors)
+    _, log = plugin.build_report()
+    assert len(plugin.decryption_errors) == log.count('Example &lt;title&gt; (USB &amp; test)')
+    assert all(reason in log for _, _, reason in plugin.decryption_errors)
+    plugin.decryption_errors = plugin.decryption_errors[:1]
+    plugin.count = 1
+    message, _ = plugin.build_report()
+    assert 'Example &lt;title&gt; (USB &amp; test)' in message and 'file is missing' in message
 
 
 def check_live_device_signals(plugin):
@@ -659,6 +750,153 @@ def check_source_picker(app, action, linked, reader_book, desktop_book):
     fallback = SelectionDialog(None, action, 'usb', load_source, {'usb'})
     assert fallback.import_format == 'KEPUB'
     fallback.reject()
+
+
+def check_edition_preview(app, action, directory):
+    from copy import copy
+    from time import monotonic, sleep
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from zipfile import ZipFile
+    from qt.core import QByteArray, QBuffer, QColor, QImage, QIODevice
+    from calibre_plugins.keybo.dialogs import SelectionDialog
+    from calibre_plugins.keybo import edition_covers
+
+    first = SimpleNamespace(volumeid='edition-one', title='Shared title', author='Shared Author',
+                            publisher='First & <Co.>', isbn='9783161484100', import_source='Connected Device',
+                            series=None, series_index=None, has_drm=False, image_id=None)
+    other = copy(first)
+    other.image_id = other.volumeid = '00000000-1111-4222-8333-000000000002'
+    other.publisher, other.isbn = 'Second Press', '9780306406157'
+    other.catalog_dir = str(directory / 'Connected Device')
+    other.filename = str(Path(other.catalog_dir) / 'kepub' / other.volumeid)
+    desktop = copy(first)
+    desktop.import_source = 'Kobo Desktop'
+
+    def write_cover(book, color, epub3):
+        root = directory / book.import_source / 'kepub'
+        root.mkdir(parents=True)
+        book.filename = str(root / book.volumeid)
+        book.catalog_dir = str(root.parent)
+        image = QImage(10, 20, QImage.Format.Format_RGB32)
+        image.fill(QColor(color))
+        data = QByteArray()
+        buffer = QBuffer(data)
+        assert buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        assert image.save(buffer, 'PNG')
+        buffer.close()
+        metadata = '' if epub3 else '<meta name="cover" content="illustration"/>'
+        properties = ' properties="cover-image"' if epub3 else ''
+        with ZipFile(book.filename, 'w') as archive:
+            archive.writestr('META-INF/container.xml',
+                '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OPS/package.opf" media-type="application/oebps-package+xml"/>'
+                '</rootfiles></container>')
+            archive.writestr('OPS/package.opf',
+                '<package xmlns="http://www.idpf.org/2007/opf"><metadata>' + metadata + '</metadata><manifest>'
+                '<item id="illustration" href="img/front%20page.png" media-type="image/png"' + properties + '/>'
+                '</manifest></package>')
+            archive.writestr('OPS/img/front page.png', bytes(data))
+
+    write_cover(first, 'red', epub3=True)
+    write_cover(desktop, 'blue', epub3=False)
+    sources = {'usb': ([first, other], {first.volumeid: False, other.volumeid: True}, ''),
+               'desktop': ([desktop], {desktop.volumeid: False}, '')}
+    dialog = SelectionDialog(None, action, 'usb', sources.__getitem__, set(sources))
+    dialog.show()
+    preview = dialog.edition_preview
+
+    def wait_for(check):
+        deadline = monotonic() + 3
+        while not check() and monotonic() < deadline:
+            app.processEvents()
+            sleep(0.005)
+        assert check()
+
+    def cover_is(color):
+        pixmap = preview.cover.pixmap()
+        return pixmap is not None and not pixmap.isNull() and pixmap.toImage().pixelColor(0, 0) == QColor(color)
+
+    wait_for(lambda: cover_is('red'))
+    assert all(value in preview.details.toPlainText() for value in
+               (first.title, first.author, first.publisher, first.isbn, first.volumeid, first.import_source))
+    online_image = QImage(10, 20, QImage.Format.Format_RGB32)
+    online_image.fill(QColor('green'))
+    with patch.object(preview.request, 'load') as fetch:
+        dialog.matched_toggle.click()
+        dialog.matched_table.setCurrentCell(0, dialog.matched_table.TITLE)
+        wait_for(lambda: preview.book is other and preview.online_button.isVisible())
+        assert preview.cover.text() == 'Cover unavailable'
+        assert other.volumeid in preview.details.toPlainText() and first.volumeid not in preview.details.toPlainText()
+        assert dialog.getBooks() == [first, other]
+        fetch.assert_not_called()
+        preview.online_button.click()
+        fetch.assert_called_once_with(other)
+        preview.request.finished.emit(other, QImage())
+        assert preview.online_button.isEnabled()
+        preview.online_button.click()
+        assert fetch.call_count == 2
+        dialog.matched_toggle.click()
+        wait_for(lambda: preview.book is first and cover_is('red'))
+        preview.request.finished.emit(other, online_image)
+        assert cover_is('red') and dialog.getBooks() == [first]
+
+        dialog.matched_toggle.click()
+        dialog.matched_table.selectRow(0)
+        wait_for(lambda: preview.online_button.isVisible() and preview.online_button.isEnabled())
+        assert fetch.call_count == 2
+        preview.online_button.click()
+        preview.request.finished.emit(other, online_image)
+        wait_for(lambda: cover_is('green'))
+        assert dialog.getBooks() == [first, other]
+
+    dialog.source_combo.setCurrentIndex(dialog.source_combo.findData('desktop'))
+    app.processEvents()
+    assert not dialog.getBooks() and preview.book is None
+    dialog.unmatched_table.setCurrentCell(0, dialog.unmatched_table.TITLE)
+    wait_for(lambda: preview.book is desktop and cover_is('blue'))
+    assert desktop.import_source in preview.details.toPlainText()
+    dialog.set_available_sources(set())
+    app.processEvents()
+    assert preview.book is None and desktop.volumeid not in preview.details.toPlainText()
+    dialog.reject()
+
+    Path(other.filename).write_bytes(b'incomplete archive')
+    assert edition_covers.load_cover(other).isNull()
+    with patch.object(edition_covers, 'MAX_COVER_BYTES', 8):
+        assert edition_covers.load_cover(first).isNull()
+
+    # The catalog image ID identifies the cached cover, independently of the
+    # title and book ID, even if the book archive itself is unavailable.
+    from calibre.devices.kobo.driver import qhash
+
+    with ZipFile(first.filename) as archive:
+        red = archive.read('OPS/img/front page.png')
+    cached = copy(other)
+    cached.image_id = '00000000-2222-4222-8333-000000000003'
+    device = directory / 'fake-reader'
+    cached.catalog_dir = str(device / '.kobo')
+    cached.filename = str(Path(cached.catalog_dir) / 'kepub' / cached.volumeid)
+    hashed = qhash(cached.image_id)
+    bucket = device / '.kobo-images' / str(hashed & 255) / str((hashed >> 8) & 255)
+    bucket.mkdir(parents=True)
+    (bucket / (cached.image_id + ' - N3_LIBRARY_GRID.parsed')).write_bytes(red)
+    assert edition_covers.load_cover(cached).pixelColor(0, 0) == QColor('red')
+
+    cached.catalog_dir = desktop.catalog_dir
+    cached.filename = str(Path(cached.catalog_dir) / 'kepub' / cached.volumeid)
+    bucket = Path(cached.catalog_dir) / 'webcache-4.38' / 'data7' / '0'
+    bucket.mkdir(parents=True)
+    url = edition_covers.kobo_cover_url(cached).encode('ascii')
+    size = str(len(red)).encode('ascii')
+    header = (bytes.fromhex('000000e800000007') + len(url).to_bytes(4, 'big') + url
+              + bytes.fromhex('0000000e') + b'Content-Length' + len(size).to_bytes(4, 'big') + size)
+    (bucket / 'example.d').write_bytes(header + red)
+    assert edition_covers.load_cover(cached).pixelColor(0, 0) == QColor('red')
+    cached.image_id = cached.volumeid
+    assert edition_covers.load_cover(cached).isNull()
+    cached.image_id = '../not-a-store-image'
+    assert edition_covers.kobo_cover_url(cached) is None
 
 
 def check_match_context_menu(app, table, linked):

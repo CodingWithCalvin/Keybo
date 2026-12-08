@@ -1,5 +1,11 @@
 # Keybo changelog
 
+## [Keybo 1.1.0](https://github.com/CodingWithCalvin/Keybo/releases/tag/release/v1.1.0) (2026-12-07)
+
+- Preview the selected edition’s cover, publisher, ISBN, Kobo volume ID and source. When local artwork is unavailable, you can request the exact edition’s cover from Kobo.
+- Track the Kobo volume ID on new imports so distinct store editions can keep separate calibre entries and KEPUB files.
+- Include the source and reason when an import fails, including missing downloads, damaged archives and temporary-file errors.
+
 ## [Keybo 1.0.0](https://github.com/CodingWithCalvin/Keybo/releases/tag/release/v1.0.0) (2026-12-07)
 
 - Introduce Keybo as a separately installable fork of Obok. Existing Kobo settings and saved library matches carry over.

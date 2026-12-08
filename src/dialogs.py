@@ -10,17 +10,20 @@ LAB_DRM_FREE = '* : drm - free'
 
 import os
 import time
+from html import escape
 
 try:
     from PyQt5.Qt import (Qt, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QApplication,
                           QDialogButtonBox, QTextBrowser, QProgressDialog,
                           QTimer, QSize, QDialog, QIcon, QTableWidget, QTableWidgetItem,
-                          QContextMenuEvent, QMenu, QToolButton, pyqtSignal)
+                          QContextMenuEvent, QFrame, QGridLayout, QGroupBox, QMenu, QPixmap, QPushButton,
+                          QThreadPool, QToolButton, pyqtSignal)
 except ImportError:
     from PyQt4.Qt import (Qt, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QApplication,
                           QDialogButtonBox, QTextBrowser, QProgressDialog,
                           QTimer, QSize, QDialog, QIcon, QTableWidget, QTableWidgetItem,
-                          QContextMenuEvent, QMenu, QToolButton, pyqtSignal)
+                          QContextMenuEvent, QFrame, QGridLayout, QGroupBox, QMenu, QPixmap, QPushButton,
+                          QThreadPool, QToolButton, pyqtSignal)
 
 try:
     from PyQt5.QtWidgets import QAbstractItemView
@@ -30,8 +33,10 @@ except ImportError:
 from calibre.gui2 import gprefs, warning_dialog, error_dialog
 from calibre.gui2.dialogs.message_box import MessageBox
 from calibre_plugins.keybo.config import DEFAULT_IMPORT_FORMAT, IMPORT_FORMATS, plugin_prefs
+from calibre_plugins.keybo.edition_covers import kobo_cover_url, load_cover
 from calibre_plugins.keybo.library_matches import saved_matches, save_match
 from calibre_plugins.keybo.match_dialog import MatchLibraryDialog
+from calibre_plugins.keybo.online_cover import KoboCoverRequest
 
 #from calibre.ptempfile import remove_dir
 
@@ -45,6 +50,135 @@ try:
 except NameError:
     debug_print("keybo::dialogs.py - exception when loading translations")
     pass # load_translations() added in calibre 1.9
+
+
+class EditionPreview(QGroupBox):
+    local_cover_ready = pyqtSignal(object, object)
+
+    def __init__(self, parent):
+        super().__init__(_('Edition details'), parent)
+        layout = QHBoxLayout(self)
+        artwork = QGridLayout()
+        layout.addLayout(artwork)
+        self.cover = QLabel(self)
+        self.cover.setAccessibleName(_('Edition cover'))
+        self.cover.setAlignment(Qt.AlignCenter)
+        self.cover.setTextFormat(Qt.PlainText)
+        self.cover.setWordWrap(True)
+        self.cover.setFixedSize(116, 152)
+        artwork.addWidget(self.cover, 0, 0, Qt.AlignCenter)
+        self.online_button = QPushButton(_('Load cover from Kobo'), self)
+        self.online_button.setAutoDefault(False)
+        self.online_button.clicked.connect(self._request_online_cover)
+        artwork.addWidget(self.online_button, 0, 0, Qt.AlignHCenter | Qt.AlignBottom)
+        artwork.setColumnMinimumWidth(0, self.online_button.sizeHint().width())
+        self.online_button.hide()
+        self.details = QTextBrowser(self)
+        self.details.setFrameShape(QFrame.NoFrame)
+        self.details.setAccessibleName(_('Selected edition details'))
+        self.details.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        self.details.setTabChangesFocus(True)
+        self.details.setFixedHeight(self.cover.height())
+        layout.addWidget(self.details, 1)
+        self.book = None
+        self.reading_cover = False
+        self.online_images = {}
+        self.request = KoboCoverRequest(self)
+        self.request.finished.connect(self._online_cover_ready)
+        self.local_cover_ready.connect(self._show_local_cover)
+        self.details.setPlainText(_('Select a book to see its edition details.'))
+        self.cover_timer = QTimer(self)
+        self.cover_timer.setSingleShot(True)
+        self.cover_timer.timeout.connect(self._load_cover)
+
+    def show_book(self, book):
+        if book is self.book:
+            return
+        self.cover_timer.stop()
+        self.request.cancel()
+        self.book = book
+        self.cover.clear()
+        self.online_button.hide()
+        self.online_button.setEnabled(True)
+        if book is None:
+            self.details.setPlainText(_('Select a book to see its edition details.'))
+            return
+        fields = (
+            (_('Publisher'), getattr(book, 'publisher', None)),
+            (_('ISBN'), getattr(book, 'isbn', None)),
+            (_('Kobo volume ID'), book.volumeid),
+            (_('Source'), getattr(book, 'import_source', None)),
+        )
+        rows = ''.join('<tr><td>{}</td><td>{}</td></tr>'.format(
+            escape(label), escape(str(value or _('Not listed')))) for label, value in fields)
+        self.details.setHtml('<b>{}</b><br>{}<table cellspacing="2">{}</table>'.format(
+            escape(book.title or _('Untitled')), escape(book.author or ''), rows))
+        # Arrowing through the list should only read a cover for the row the user stops on.
+        self.cover_timer.start(100)
+
+    def _load_cover(self):
+        if self.book is None or self.reading_cover:
+            return
+        self.reading_cover = True
+        book = self.book
+
+        def read():
+            try:
+                image = load_cover(book)
+            except Exception:
+                image = None
+            try:
+                self.local_cover_ready.emit(book, image)
+            except RuntimeError:
+                pass  # The picker was closed while the reader was responding.
+
+        QThreadPool.globalInstance().start(read)
+
+    def _show_local_cover(self, book, image):
+        self.reading_cover = False
+        if book is not self.book:
+            if not self.cover_timer.isActive():
+                self._load_cover()
+            return
+        self.cover_timer.stop()
+        if image is None or image.isNull():
+            url = kobo_cover_url(book)
+            if url in self.online_images:
+                self._show_image(self.online_images[url])
+                return
+            self.cover.setText(_('Cover unavailable'))
+            self.online_button.setVisible(bool(url))
+        else:
+            self._show_image(image)
+
+    def _request_online_cover(self):
+        if self.book is not None:
+            self.online_button.setEnabled(False)
+            self.cover.setText(_('Loading cover…'))
+            self.request.load(self.book)
+
+    def _online_cover_ready(self, book, image):
+        if book is not self.book:
+            return
+        self.online_button.setEnabled(True)
+        if image is None or image.isNull():
+            self.cover.setText(_('Cover unavailable'))
+        else:
+            url = kobo_cover_url(book)
+            if url:
+                if len(self.online_images) >= 16 and url not in self.online_images:
+                    del self.online_images[next(iter(self.online_images))]
+                self.online_images[url] = image
+            self._show_image(image)
+
+    def _show_image(self, image):
+        self.online_button.hide()
+        pixmap = QPixmap.fromImage(image)
+        ratio = self.cover.devicePixelRatioF()
+        scaled = pixmap.scaled(self.cover.size() * ratio, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        scaled.setDevicePixelRatio(ratio)
+        self.cover.setPixmap(scaled)
+
 
 class SelectionDialog(SizePersistedDialog):
     '''
@@ -120,6 +254,9 @@ class SelectionDialog(SizePersistedDialog):
         self.matched_table = BookListTableWidget(self)
         layout.addWidget(self.matched_toggle, 0, Qt.AlignLeft)
         layout.addWidget(self.matched_table, 1)
+        self.edition_preview = EditionPreview(self)
+        self.finished.connect(lambda result: self.edition_preview.show_book(None))
+        layout.addWidget(self.edition_preview)
         self.matched_toggle.toggled.connect(self._show_matched)
         self._show_matched(False)
 
@@ -152,6 +289,10 @@ class SelectionDialog(SizePersistedDialog):
 
         for table in (self.unmatched_table, self.matched_table):
             table.itemSelectionChanged.connect(self._update_import_button)
+            table.itemSelectionChanged.connect(self._update_edition_preview)
+            table.currentCellChanged.connect(self._update_edition_preview)
+            table.itemClicked.connect(self._update_edition_preview)
+            table.focused.connect(self._update_edition_preview)
         self.set_available_sources(available_sources)
         if self.unmatched_table.rowCount():
             self.unmatched_table.selectRow(0)
@@ -221,9 +362,27 @@ class SelectionDialog(SizePersistedDialog):
         self.source_message.setText(message or ('' if books else _('No books found in this source.')))
         self.source_message.setVisible(bool(self.source_message.text()))
         self._update_import_button()
+        self._update_edition_preview()
 
     def _update_import_button(self):
         self.import_button.setEnabled(any(table.selectionModel().hasSelection() for table in self._visible_tables()))
+
+    def _update_edition_preview(self, *args):
+        tables = list(self._visible_tables())
+        active = self.sender()
+        if active in tables:
+            tables.remove(active)
+            tables.insert(0, active)
+        for table in tables:
+            row = table.currentRow()
+            title = table.item(row, table.TITLE)
+            if title is None or not title.isSelected():
+                selected = table.selectionModel().selectedRows(table.TITLE)
+                title = table.item(selected[0].row(), table.TITLE) if selected else None
+            if title is not None:
+                self.edition_preview.show_book(table.book_at_row(title.row()))
+                return
+        self.edition_preview.show_book(None)
 
     def _is_matched(self, book):
         return book.volumeid in self.saved_matches or self.library_status[book.volumeid] is True
@@ -237,6 +396,7 @@ class SelectionDialog(SizePersistedDialog):
             self.matched_table.clearSelection()
         self.matched_table.setVisible(expanded)
         self.matched_toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self._update_edition_preview()
 
     def _visible_tables(self):
         if self.matched_toggle.isChecked():
@@ -312,14 +472,19 @@ class SelectionDialog(SizePersistedDialog):
 
 class BookListTableWidget(QTableWidget):
 
-    DRM, TITLE, IN_LIBRARY, DOWNLOADED, AUTHOR, SERIES = range(6)
+    DRM, TITLE, IN_LIBRARY, DOWNLOADED, AUTHOR, PUBLISHER, SERIES = range(7)
     match_requested = pyqtSignal(int)
+    focused = pyqtSignal()
 
     def __init__(self, parent):
         QTableWidget.__init__(self, parent)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.match_menu = QMenu(self)
         self.match_action = self.match_menu.addAction(_('Match to library'))
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.focused.emit()
 
     def contextMenuEvent(self, event):
         if event.reason() == QContextMenuEvent.Reason.Keyboard:
@@ -338,10 +503,10 @@ class BookListTableWidget(QTableWidget):
         self.clear()
         self.setAlternatingRowColors(True)
         self.setRowCount(len(books))
-        header_labels = ['DRM', _('Title'), _('In calibre'), _('Downloaded'), _('Author'), _('Series')]
+        header_labels = ['DRM', _('Title'), _('In calibre'), _('Downloaded'), _('Author'), _('Publisher'), _('Series')]
         self.setColumnCount(len(header_labels))
         self.setHorizontalHeaderLabels(header_labels)
-        self.horizontalHeaderItem(self.IN_LIBRARY).setToolTip(_('Shows saved matches and automatic matches by title and author.'))
+        self.horizontalHeaderItem(self.IN_LIBRARY).setToolTip(_('Shows saved matches and automatic library matches for this edition.'))
         self.horizontalHeaderItem(self.DOWNLOADED).setToolTip(_('Date the book file was downloaded to this computer or device.'))
         self.verticalHeader().setDefaultSectionSize(24)
         self.horizontalHeader().setStretchLastSection(True)
@@ -376,6 +541,7 @@ class BookListTableWidget(QTableWidget):
         self.set_library_status(row, in_library, matched_id)
         self.setItem(row, self.DOWNLOADED, DateTableWidgetItem(self.get_download_time(book)))
         self.setItem(row, self.AUTHOR, AuthorTableWidgetItem(book.author, book.author or ''))
+        self.setItem(row, self.PUBLISHER, ReadOnlyTableWidgetItem(getattr(book, 'publisher', None)))
         self.setItem(row, self.SERIES, SeriesTableWidgetItem(book.series, book.series_index))
 
     def move_book(self, row, destination, in_library, matched_id):
@@ -395,7 +561,7 @@ class BookListTableWidget(QTableWidget):
             library_cell.setData(Qt.UserRole, True)
         elif in_library is None:
             library_cell = ReadOnlyTableWidgetItem(_('Unknown'))
-            library_cell.setToolTip(_('The Kobo title or author is missing.'))
+            library_cell.setToolTip(_('Keybo needs more information to identify this edition in your library.'))
         else:
             library_cell = ReadOnlyTableWidgetItem(_('Yes') if in_library else _('No'))
             library_cell.setData(Qt.UserRole, in_library)

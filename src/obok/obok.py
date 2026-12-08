@@ -488,14 +488,16 @@ class KoboLibrary(object):
             'CAST(content.{} AS INTEGER)'.format(field) if field.lower() in columns else 'NULL'
             for field in preview_fields
         )
+        fields += ', ' + ', '.join(field if field.lower() in columns else 'NULL' for field in ('ISBN', 'Publisher', 'ImageId'))
         books = []
 
         def add_book(row, book_type):
-            volume_id, title, author, series, accessibility, preview_size, full_size = row
+            volume_id, title, author, series, accessibility, preview_size, full_size, isbn, publisher, image_id = row
             filename = self.__bookfile(volume_id)
             if not _is_kobo_preview(filename, accessibility, preview_size, full_size):
                 books.append(KoboBook(volume_id, title, filename, book_type, self.__cursor,
-                                      author=author, series=series))
+                                      author=author, series=series, isbn=isbn, publisher=publisher,
+                                      image_id=image_id, catalog_dir=self.kobodir))
 
         keyed = set()
         for row in self.__cursor.execute('SELECT DISTINCT ' + fields + ' FROM content '
@@ -606,10 +608,15 @@ class KoboBook(object):
     title - the human-readable book title.
     filename - the complete path and filename of the book.
     type - either kepub or drm-free"""
-    def __init__ (self, volumeid, title, filename, type, cursor, author=None, series=None):
+    def __init__ (self, volumeid, title, filename, type, cursor, author=None, series=None, isbn=None, publisher=None,
+                  image_id=None, catalog_dir=None):
         self.volumeid = volumeid
         self.title = title
         self.author = author
+        self.isbn = isbn
+        self.publisher = publisher
+        self.image_id = image_id
+        self.catalog_dir = catalog_dir
         self.series = series
         self.series_index = None
         self.filename = filename
