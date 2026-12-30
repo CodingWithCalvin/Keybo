@@ -1,4 +1,4 @@
-"""Check imports and syntax of the Obok sources."""
+"""Check imports and syntax of the Keybo sources."""
 import importlib
 import warnings
 from pathlib import Path
@@ -8,8 +8,8 @@ import pytest
 from conftest import REPO_ROOT
 
 
-@pytest.mark.parametrize("name", ["obok", "legacy_obok"])
-def test_obok_module_imports(name):
+@pytest.mark.parametrize("name", ["keybo", "legacy_obok"])
+def test_keybo_module_imports(name):
     assert importlib.import_module(name) is not None
 
 

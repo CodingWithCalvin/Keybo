@@ -10,7 +10,7 @@ __docformat__ = 'restructuredtext en'
 #####################################################################
 
 from calibre.customize import InterfaceActionBase
-from calibre_plugins.keybo.obok.version import PLUGIN_NAME, VERSION as PLUGIN_VERSION_TUPLE, __version__
+from calibre_plugins.keybo.keybo.version import PLUGIN_NAME, VERSION as PLUGIN_VERSION_TUPLE, __version__
 
 try:
     load_translations()

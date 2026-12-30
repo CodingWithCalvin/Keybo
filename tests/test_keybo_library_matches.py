@@ -56,8 +56,8 @@ def check_book_picker(package, library):
 
     plugin = loader.load(package)
     from calibre_plugins.keybo import PLUGIN_VERSION
-    from calibre_plugins.keybo.obok import obok
-    from calibre_plugins.keybo.obok.version import VERSION
+    from calibre_plugins.keybo.keybo import keybo
+    from calibre_plugins.keybo.keybo.version import VERSION
     from calibre_plugins.keybo.action import InterfacePluginAction
     from calibre_plugins.keybo.dialogs import BookListTableWidget, Qt
     from calibre_plugins.keybo.library_matches import save_match, saved_matches
@@ -65,7 +65,7 @@ def check_book_picker(package, library):
 
     assert plugin.name == 'Keybo'
     assert plugin.version == VERSION
-    assert PLUGIN_VERSION == obok.__version__ == '.'.join(map(str, VERSION))
+    assert PLUGIN_VERSION == keybo.__version__ == '.'.join(map(str, VERSION))
     check_migrated_prefs(previous, previous_bytes)
 
     with ZipFile(package) as archive:
@@ -345,7 +345,7 @@ def check_import_formats(plugin, db, directory):
     from calibre.ebooks.metadata.book.base import Metadata
 
     from calibre_plugins.keybo import action
-    from calibre_plugins.keybo.obok.obok import KoboBook
+    from calibre_plugins.keybo.keybo.keybo import KoboBook
 
     # Let the real action, progress dialogs and library API handle the import.
     # Supply the picker result directly and suppress the final modal report.

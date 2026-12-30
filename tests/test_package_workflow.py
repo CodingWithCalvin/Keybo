@@ -42,7 +42,7 @@ def imported_version(import_path):
     # Start a fresh interpreter so the source and ZIP imports cannot share a cached module.
     code = (
         "import json, sys; sys.path.insert(0, sys.argv[1]); "
-        "from obok.version import VERSION, __version__; "
+        "from keybo.version import VERSION, __version__; "
         "print(json.dumps([isinstance(VERSION, tuple), VERSION, __version__]))"
     )
     output = subprocess.check_output([sys.executable, '-I', '-B', '-c', code, str(import_path)])
@@ -56,7 +56,7 @@ def test_release_contains_only_keybo_plugin_files(checkout, package_step, tagged
     source = checkout / 'src'
     expected = {path.relative_to(source).as_posix(): path.read_bytes()
                 for path in source.rglob('*') if path.is_file()}
-    junk = ('__pycache__/cached.pyc', 'obok/leftover.py.tmp', '.DS_Store')
+    junk = ('__pycache__/cached.pyc', 'keybo/leftover.py.tmp', '.DS_Store')
     for name in junk:
         path = source / name
         path.parent.mkdir(exist_ok=True)
@@ -69,13 +69,13 @@ def test_release_contains_only_keybo_plugin_files(checkout, package_step, tagged
     with ZipFile(artifact) as archive:
         assert archive.testzip() is None
         names = {entry.filename for entry in archive.infolist() if not entry.is_dir()}
-        assert {'__init__.py', 'action.py', 'obok/obok.py', 'images/keybo.png', 'keybo_Help.htm'} <= names
+        assert {'__init__.py', 'action.py', 'keybo/keybo.py', 'images/keybo.png', 'keybo_Help.htm'} <= names
         assert {name for name in names if name.startswith('plugin-import-name-')} == {'plugin-import-name-keybo.txt'}
         assert 'images/obok.png' not in names
         assert names == set(expected) | {'LICENSE'}
         assert archive.read('LICENSE') == (checkout / 'LICENSE').read_bytes()
         for name, data in expected.items():
-            if not tagged or name != 'obok/version.py':
+            if not tagged or name != 'keybo/version.py':
                 assert archive.read(name) == data
     assert imported_version(artifact) == (((27, 10, 42), '27.10.42') if tagged else source_version)
     after = {path.relative_to(source).as_posix(): path.read_bytes()

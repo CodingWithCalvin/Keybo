@@ -318,14 +318,14 @@ msgstr "مشاهدة التقرير"
 msgid "Removes DRM from Kobo kepubs and adds them to the library."
 msgstr ""
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\obok\obok.py:162
+#: keybo/keybo.py:162
 msgid "AES improper key used"
 msgstr ""
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\obok\obok.py:167
+#: keybo/keybo.py:167
 msgid "Failed to initialize AES key"
 msgstr "خطأ فى تحميل مفتاح AES"
 
-#: I:\Herramientas\PoeditPortable\App\Poedit\bin\obok_plugin-3.1.0_trad\obok\obok.py:175
+#: keybo/keybo.py:175
 msgid "AES decryption failed"
 msgstr "خطأ فى فك الحماية بطريقة AES"

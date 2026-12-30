@@ -37,9 +37,9 @@ from calibre_plugins.keybo.utilities import (
                             debug_print
                             )
 
-from calibre_plugins.keybo.obok.desktop import desktop_app_installed
-from calibre_plugins.keybo.obok.obok import KoboLibrary, desktop_library_dir, merge_source_books
-from calibre_plugins.keybo.obok.legacy_obok import legacy_obok
+from calibre_plugins.keybo.keybo.desktop import desktop_app_installed
+from calibre_plugins.keybo.keybo.keybo import KoboLibrary, desktop_library_dir, merge_source_books
+from calibre_plugins.keybo.keybo.legacy_obok import legacy_obok
 from calibre_plugins.keybo.library_matches import VOLUME_IDENTIFIER, edition_matches, kobo_volume_id, saved_matches
 
 PLUGIN_ICONS = ['images/keybo.png']
@@ -453,7 +453,7 @@ class InterfacePluginAction(InterfaceAction):
         '''
         Decrypt Kobo book
 
-        :param book: obok file object
+        :param book: Keybo file object
         '''
         with open_source_file(book.filename) as source, zipfile.ZipFile(source) as zin:
             if not userkeys:

@@ -62,13 +62,13 @@ jobs:
               shutil.copytree('src', staging, ignore=ignore)
               shutil.copyfile('LICENSE', staging / 'LICENSE')
               if release_tag:
-                  metadata = staging / 'obok' / 'version.py'
+                  metadata = staging / 'keybo' / 'version.py'
                   contents, replacements = re.subn(
                       r'^VERSION = .+$', f'VERSION = {version}',
                       metadata.read_text(encoding='utf-8'), flags=re.MULTILINE,
                   )
                   if replacements != 1:
-                      raise SystemExit('Expected one VERSION assignment in obok/version.py')
+                      raise SystemExit('Expected one VERSION assignment in keybo/version.py')
                   metadata.write_text(contents, encoding='utf-8', newline='\n')
               archive = Path(work) / 'Keybo.zip'
               names = sorted(p.relative_to(staging).as_posix() for p in staging.rglob('*') if p.is_file())

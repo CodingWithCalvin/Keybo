@@ -107,7 +107,7 @@
 # This app needs pycrypto - get from here:
 # http://www.voidspace.org.uk/python/modules.shtml
 #
-# Usage: obok.py
+# Usage: keybo.py
 # Choose the book you want to decrypt
 #
 # Shouts to my krew - you know who you are - and one in
@@ -474,7 +474,32 @@ class KoboLibrary(object):
             return self._userkeys
         for macaddr in self.__getmacaddrs():
             self._userkeys.extend(self.__getuserkeys(macaddr))
+        self._userkeys.extend(self.__getregistrationkeys())
         return self._userkeys
+ 
+    def __getregistrationkeys (self):
+        """Keys used by Kobo firmware 6.1 (Qt6) and later.
+
+        Up to firmware 6.0 the content keys were wrapped with a key derived
+        from the device id (hash + MAC address or serial) and the account
+        UserID.  Since the Qt6 migration the device stores a registration
+        token in user.UserKey, in the form '<device-uuid>_<64 hex chars>',
+        and the wrapping key is simply the second half of its SHA-256."""
+        
+        keys = []
+        try:
+            cursor = self.__cursor.execute('SELECT UserKey FROM user')
+        except sqlite3.Error:
+            return keys
+        for row in cursor:
+            registration = row[0]
+            if not registration:
+                continue
+            if isinstance(registration, bytes):
+                registration = registration.decode('ascii', 'ignore')
+            digest = hashlib.sha256(registration.encode('ascii')).hexdigest()
+            keys.append(binascii.a2b_hex(digest[32:]))
+        return keys
 
     @property
     def books (self):
